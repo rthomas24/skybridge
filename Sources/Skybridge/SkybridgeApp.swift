@@ -86,7 +86,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        DesktopSession.shared.show()
+        if DesktopSession.shared.awaitingPickerFocus {
+            DesktopSession.shared.finishPickerActivation()
+        } else {
+            DesktopSession.shared.show()
+        }
         return true
     }
 

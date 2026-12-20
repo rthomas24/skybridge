@@ -31,7 +31,8 @@ signing identity and falls back to ad hoc signing. It does not notarize the buil
   identifier persist. After restart, select the windows in order, open the saved
   group in Workspaces, review the numbered list and choose **Relink**. Enable
   **Show titles** to distinguish documents from the same app before sharing.
-  Other previews can remain live while
+  Relink requires the saved number of windows. To change that number, use
+  **Manage workspaces → Replace with current windows**. Other previews can remain live while
   viewing a subset. Use All previews to see them or Stop capture to end all.
 - **Arrange windows** immediately places two to six eligible windows with
   Accessibility access. Equal layouts preserve size when the group fits. The floating Restore windows

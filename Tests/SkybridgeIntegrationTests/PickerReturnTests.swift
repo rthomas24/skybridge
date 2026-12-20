@@ -35,3 +35,40 @@ import Testing
         #expect(check.action(frontPID: 101, ordered: [internalDraft, grid], gridIsKey: true) == .wait)
     }
 }
+
+@Suite struct PickerActivationTests {
+    @Test func sustainedPickerHostAllowsOneAttemptOnly() {
+        var handoff = PickerReturn.Activation(initialPID: 303)
+        let attempt = handoff.shouldReopen(frontPID: 303, active: false, userActed: false)
+        #expect(attempt)
+        let skip = handoff.shouldReopen(frontPID: 303, active: false, userActed: false)
+        #expect(!skip)
+    }
+
+    @Test func noReopenAfterInputActivationOrAppSwitch() {
+        for (pid, active, input) in [(Int32(303), true, false), (303, false, true), (404, false, false)] {
+            var handoff = PickerReturn.Activation(initialPID: 303)
+            let skip = handoff.shouldReopen(frontPID: pid, active: active, userActed: input)
+            #expect(!skip)
+        }
+    }
+
+    @MainActor @Test func titlesAfterStopRequireAVisibleOrExplicitChoice() {
+        let store = WorkspaceStore()
+        let source = store.addSource(from: DiscoveredWindow(
+            binding: WindowBinding(processID: 20, windowID: 3), appName: "Fixture",
+            bundleID: "test.local", title: UntrustedText("External")))
+        store.setPixelConsent(.pixelsAllowed, for: source.id)
+        store.stopDesktopPreviews()
+        #expect(!store.desktopTitlesVisible)
+        store.desktopTitlesVisible = true
+        #expect(WorkflowLibrary.label(source, in: store).contains("External"))
+        store.stopDesktopPreviews()
+        #expect(store.desktopTitlesVisible)
+        store.stopCaptureAndPurge()
+        #expect(!store.desktopTitlesVisible)
+        store.setPixelConsent(.pixelsAllowed, for: source.id)
+        store.desktopTitlesVisible = true
+        #expect(store.sourcesHidden)
+    }
+}

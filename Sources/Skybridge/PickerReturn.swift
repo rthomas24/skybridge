@@ -9,6 +9,19 @@ struct PickerReturn {
     let gridID: CGWindowID
     let skybridgePID: pid_t
 
+    // A picker host may remain frontmost even after its filter has arrived.
+    // Allow one Launch Services request only during this same handoff.
+    struct Activation {
+        let initialPID: pid_t?
+        private(set) var finished = false
+
+        mutating func shouldReopen(frontPID: pid_t?, active: Bool, userActed: Bool) -> Bool {
+            guard !finished else { return false }
+            finished = true
+            return !active && !userActed && frontPID == initialPID
+        }
+    }
+
     func action(frontPID: pid_t?, ordered: [WindowBinding], gridIsKey: Bool) -> Action {
         // macOS may temporarily report no front app or a picker host. Do
         // nothing to it, but keep sampling for the remainder of the handoff.

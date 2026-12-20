@@ -93,6 +93,27 @@ enum WindowLabel {
     }
 }
 
+extension WorkspaceStore {
+    var desktopTitlesVisible: Bool {
+        get { privacy.showsWindowTitles && !sourcesHidden }
+        set {
+            if newValue && sourcesHidden {
+                guard !sources.contains(where: { $0.pixelConsent == .pixelsAllowed }) else { return }
+                sourcesHidden = false
+            }
+            privacy.showsWindowTitles = newValue
+        }
+    }
+
+    // An explicit Stop ends sharing. Preserve an already-visible title choice.
+    // Lock, sleep and Hide keep using the unconditional concealment path.
+    func stopDesktopPreviews() {
+        let restoreTitles = desktopTitlesVisible
+        stopCaptureAndPurge()
+        if restoreTitles { desktopTitlesVisible = true }
+    }
+}
+
 struct AppShelf: View {
     let apps: [NSRunningApplication]
     let sources: [Source]
@@ -125,7 +146,7 @@ struct AppShelf: View {
                     if selection.bindings.isEmpty { selection.toggle(items) } else { selection = WindowGroupSelection() }
                 }.buttonStyle(.bordered).disabled(items.isEmpty)
                 Spacer()
-                Toggle("Show titles", isOn: $store.privacy.showsWindowTitles)
+                Toggle("Show titles", isOn: $store.desktopTitlesVisible)
                     .toggleStyle(.switch).controlSize(.small)
                     .help("Show available document names, including unshared windows. Visible to anyone watching.")
                 TextField("Find a window", text: $search)

@@ -34,7 +34,7 @@ final class DesktopSession {
 
     @ObservationIgnored private var pickerReturn: Task<Void, Never>?
 
-    @ObservationIgnored private var awaitingPickerFocus = false
+    private(set) var awaitingPickerFocus = false
 
     func finishPickerActivation() {
         guard awaitingPickerFocus, presenting, NSApp.isActive, let window,
@@ -63,8 +63,11 @@ final class DesktopSession {
         // have no effect. Keep the toolbar clear of the Dock in the meantime.
         protectPickerToolbar(window)
         window.orderFrontRegardless()
+        let initialPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         pickerReturn = Task { @MainActor [weak self, weak window] in
+            var handoff = PickerReturn.Activation(initialPID: initialPID)
             let start = ContinuousClock.now
+            let began = ProcessInfo.processInfo.systemUptime
             let tracing = ProcessInfo.processInfo.environment["SKYBRIDGE_PICKER_QA"] == "1"
             for delay in [50, 100, 150, 250, 350, 300] {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
@@ -79,6 +82,24 @@ final class DesktopSession {
                           "active", NSApp.isActive, "key", window.isKeyWindow)
                 }
                 self.protectPickerToolbar(window)
+                if delay == 100 {
+                    // Only elapsed times, never event contents or a global input hook.
+                    let elapsed = ProcessInfo.processInfo.systemUptime - began
+                    let userActed = [CGEventType.leftMouseDown, .rightMouseDown, .keyDown].contains {
+                        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) < elapsed
+                    }
+                    if elapsed < 0.5, handoff.shouldReopen(frontPID: pid, active: NSApp.isActive,
+                                                          userActed: userActed),
+                       Bundle.main.bundleURL.pathExtension == "app" {
+                        let config = NSWorkspace.OpenConfiguration()
+                        config.createsNewApplicationInstance = false
+                        config.activates = true
+                        config.promptsUserIfNeeded = false
+                        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { app, error in
+                            if tracing { print("Picker foreground request", app != nil && error == nil) }
+                        }
+                    }
+                }
                 switch action {
                 case .yieldFocus, .wait: continue
                 case .ready: self.finishPickerActivation()

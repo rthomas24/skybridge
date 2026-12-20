@@ -61,6 +61,11 @@ struct RootView: View {
             GlassDesktop()
             VStack(spacing: 12) {
                 topBar
+                if session.awaitingPickerFocus {
+                    // Keep the controls next to the header, clear of the Dock,
+                    // even if the system leaves another app active.
+                    tools.layoutPriority(1)
+                }
                 if let message = session.issue ?? map.notice ?? store.persistenceWarning {
                     HStack {
                         Text(message)
@@ -77,7 +82,7 @@ struct RootView: View {
                     }
                     canvas
                 }
-                tools
+                if !session.awaitingPickerFocus { tools.layoutPriority(1) }
             }
             .padding(.horizontal, 26).padding(.bottom, 14).padding(.top, 8)
             }
@@ -439,7 +444,7 @@ struct RootView: View {
                     }
                 }
                 if !session.demo && !browsing { Button("All windows") { shelf = true } }
-                Button("Stop capture") { store.stopCaptureAndPurge(); group = nil; session.expanded = nil }
+                Button("Stop capture") { store.stopDesktopPreviews(); group = nil; session.expanded = nil }
             }
             if session.arranged {
                 Button("Restore windows") { session.restore() }

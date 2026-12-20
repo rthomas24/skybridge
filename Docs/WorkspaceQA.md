@@ -11,6 +11,9 @@
 - **First picker return fix.** The user found both occluded fixtures with the macOS overview icon. Both pictures appeared unobstructed. The toolbar was missing and the menu bar still belonged to Fixtures. Both traces ended at 50 ms with a non-key grid and an unknown or unrelated foreground app. The user subsequently verified all four numbered relink titles and same-session order recall after rotating. With nothing selected the initial sheet incorrectly said Save.
 - **Retest.** Check the toolbar and keyboard focus separately from visibility. Pick External and Internal without a header click. Check that Add a window works again directly after each pick. Open a disconnected workspace with no selection and verify its name and Choose windows action.
 
+- **Second picker return fix.** Both runs reported an unrelated foreground process for every sample. The source no longer obscured the grid, but the toolbar remained inaccessible until clicking the header. Test the next build with the same sequence. Check below the header as well as above the Dock.
+- **Relink safeguards, live check.** After restart, two selections for the four-window group offered Choose windows with no Relink action. After stopping the two previews and enabling Show titles, the four selected fixture names appeared in order in the sheet before preview. Canceled without saving and returned Show titles to off.
+
 ## Setup
 
 Open the four fictional Skybridge Fixtures windows. Keep their locations and sizes the same at the start of every run. Use the signed app and record the OS build, display size, permissions already granted and app revision. Do not change permissions mid-run. Use the private picker unless testing broad access separately.
