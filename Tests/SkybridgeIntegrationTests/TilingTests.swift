@@ -61,3 +61,58 @@ import Testing
         #expect(!changed && !batch.hasLayout)
     }
 }
+
+extension TilingTests {
+    @Test func previewAndRealWindowOrderAgree() throws {
+        let screen = CGRect(x: -1600, y: 0, width: 1600, height: 992)
+        for focus in [true, false] {
+            for count in 2...6 {
+                let preview = DesktopLayout.frames(count: count, in: CGSize(width: 1600, height: 920), focus: focus)
+                let actual = try TileGrid.frames(count: count, visible: screen, primaryHeight: 1000, focus: focus)
+                for (slot, applied) in zip(preview, actual) {
+                    #expect(TileGrid.matches(slot.offsetBy(dx: -1600, dy: 80), applied))
+                }
+            }
+        }
+    }
+
+    @Test func boundedReadbackOnlyWaitsForDelayedFrames() throws {
+        let target = CGRect(x: 10, y: 20, width: 640, height: 480)
+        var pauses: [TimeInterval] = []
+        try TileGrid.verify(target, label: "A", pause: { pauses.append($0) }) { target }
+        #expect(pauses.isEmpty)
+        var samples: [CGRect?] = [nil, .zero, target]
+        try TileGrid.verify(target, label: "A", pause: { pauses.append($0) }) { samples.removeFirst() }
+        #expect(pauses.count == 2)
+        pauses = []
+        do {
+            try TileGrid.verify(target, label: "A", pause: { pauses.append($0) }) { .zero }
+            Issue.record("A persistent mismatch must fail")
+        } catch {
+            #expect(error.localizedDescription.contains(TileGrid.describe(target)))
+            #expect(error.localizedDescription.contains(TileGrid.describe(.zero)))
+        }
+        #expect(pauses.count <= 6 && pauses.reduce(0, +) < 0.23)
+    }
+
+    @MainActor @Test func failedPreflightDoesNotOverwriteAChangedWindow() {
+        let transaction = TileTransaction()
+        var touched = false
+        let move = TileTransaction.Move(preflight: { throw TileFailure("changed") },
+                                        apply: { touched = true }, undo: { touched = true })
+        #expect(throws: TileFailure.self) { try transaction.run([move]) }
+        #expect(!touched && !transaction.hasLayout)
+    }
+
+    @MainActor @Test func failedRollbackRetainsOriginalDiagnostic() {
+        let transaction = TileTransaction()
+        do {
+            try transaction.run([.init(apply: { throw TileFailure("primary") },
+                                       undo: { throw TileFailure("secondary") })])
+            Issue.record("Rollback should fail")
+        } catch {
+            #expect(error.localizedDescription.contains("primary"))
+            #expect(error.localizedDescription.contains("secondary"))
+        }
+    }
+}

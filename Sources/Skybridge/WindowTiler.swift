@@ -10,26 +10,43 @@ struct TileFailure: LocalizedError {
 enum TileGrid {
     /// AppKit uses lower left, Accessibility uses upper left, both relative to
     /// the menu bar display. Work in points, including for mixed Retina setups.
-    static func frames(count: Int, visible: CGRect, primaryHeight: CGFloat) throws -> [CGRect] {
+    static func frames(count: Int, visible: CGRect, primaryHeight: CGFloat, focus: Bool = false) throws -> [CGRect] {
         guard (2...6).contains(count) else { throw TileFailure("Choose two to six windows.") }
         let area = CGRect(x: visible.minX, y: primaryHeight - visible.maxY + 72,
                           width: visible.width, height: visible.height - 72)
-        let rows = area.width >= area.height ? (count == 2 ? 1 : 2) : max(2, (count + 1) / 2)
-        let height = floor(area.height / CGFloat(rows))
-        var frames: [CGRect] = []
-        for row in 0..<rows {
-            let columns = count / rows + (row < count % rows ? 1 : 0)
-            let width = floor(area.width / CGFloat(columns))
-            guard width >= 260, height >= 160 else {
-                throw TileFailure("Choose fewer windows or a larger display.")
+        let frames = DesktopLayout.frames(count: count, in: area.size, focus: focus)
+        guard frames.count == count, frames.allSatisfy({ $0.width >= 252 && $0.height >= 152 }) else {
+            throw TileFailure("Choose fewer windows or a larger display.")
+        }
+        return frames.map {
+            CGRect(x: area.minX + $0.minX.rounded(), y: area.minY + $0.minY.rounded(),
+                   width: floor($0.width), height: floor($0.height))
+        }
+    }
+
+    static func describe(_ rect: CGRect?) -> String {
+        guard let rect else { return "unavailable" }
+        return String(format: "%.1f×%.1f at %.1f,%.1f", rect.width, rect.height, rect.minX, rect.minY)
+    }
+
+    /// AX setters can return before the app has committed the final frame.
+    /// Retry reads only, on the identical element. No sleep on immediate success.
+    static func verify(_ expected: CGRect, label: String,
+                       pause: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:),
+                       read: () -> CGRect?) throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.23
+        var last: CGRect?
+        for delay in [0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06] {
+            if delay > 0 {
+                guard ProcessInfo.processInfo.systemUptime + delay <= deadline else { break }
+                pause(delay)
             }
-            for column in 0..<columns {
-                frames.append(CGRect(x: area.minX + CGFloat(column) * width,
-                                     y: area.minY + CGFloat(row) * height,
-                                     width: width, height: height).insetBy(dx: 4, dy: 4))
+            if let current = read() {
+                if matches(current, expected) { return }
+                last = current
             }
         }
-        return frames
+        throw TileFailure("\(label) requested \(describe(expected)), observed \(describe(last)). Try fewer windows.")
     }
 
     static func matches(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
@@ -48,6 +65,7 @@ enum TileGrid {
 @MainActor
 final class TileTransaction {
     struct Move {
+        var preflight: () throws -> Void = {}
         let apply: () throws -> Void
         let undo: () throws -> Void
     }
@@ -58,24 +76,28 @@ final class TileTransaction {
         guard !hasLayout else { throw TileFailure("Restore the previous layout first.") }
         do {
             for move in moves {
+                try move.preflight()
                 pending.append(move.undo)
                 try move.apply()
             }
         } catch {
-            try restore()
-            throw error
+            let original = error
+            do { try restore() }
+            catch { throw TileFailure("\(original.localizedDescription) \(error.localizedDescription)") }
+            throw original
         }
     }
 
     func restore() throws {
+        var failures: [String] = []
         for index in pending.indices.reversed() {
             do {
                 try pending[index]()
                 pending.remove(at: index)
-            } catch { continue }
+            } catch { failures.append(error.localizedDescription) }
         }
         if hasLayout {
-            throw TileFailure("Could not restore \(pending.count) window(s). Check Accessibility and open sheets, then retry Restore.")
+            throw TileFailure("Could not restore \(pending.count) window(s). \(failures.joined(separator: " ")) Retry Restore.")
         }
     }
 }
@@ -87,10 +109,10 @@ final class WindowTiler {
 
     func restore() throws { try transaction.restore() }
 
-    func arrange(_ sources: [Source], on screen: NSScreen) throws {
+    func arrange(_ sources: [Source], on screen: NSScreen, focus: Bool = false) throws {
         guard let primary = NSScreen.screens.first else { throw TileFailure("No display found.") }
         let destinations = try TileGrid.frames(count: sources.count, visible: screen.visibleFrame,
-                                               primaryHeight: primary.frame.height)
+                                               primaryHeight: primary.frame.height, focus: focus)
         guard AXIsProcessTrusted() else {
             throw TileFailure("Allow Skybridge in System Settings → Privacy & Security → Accessibility to arrange real windows.")
         }
@@ -100,11 +122,12 @@ final class WindowTiler {
         // Resolve the entire group before moving any window.
         let windows = try sources.map { try Self.resolve($0) }
         try transaction.run(zip(windows, destinations).map { window, destination in
-            TileTransaction.Move(apply: {
+            TileTransaction.Move(preflight: {
                 guard let current = Self.frame(window.element),
                       TileGrid.matches(current, window.original) else {
                     throw TileFailure("A window changed during layout. Refresh and retry.")
                 }
+            }, apply: {
                 try window.move(to: destination)
                 guard AXUIElementPerformAction(window.element, kAXRaiseAction as CFString) == .success else {
                     throw TileFailure("An app declined to raise its window.")
@@ -124,19 +147,25 @@ final class WindowTiler {
         let app: NSRunningApplication
         let element: AXUIElement
         let original: CGRect
+        let label: String
 
         func move(to frame: CGRect) throws {
             if let current = WindowTiler.frame(element), TileGrid.matches(current, frame) { return }
             var size = frame.size
             var point = frame.origin
             guard let dimensions = AXValueCreate(.cgSize, &size),
-                  let origin = AXValueCreate(.cgPoint, &point),
-                  AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, dimensions) == .success,
-                  AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, origin) == .success,
-                  AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, dimensions) == .success,
-                  let actual = WindowTiler.frame(element), TileGrid.matches(actual, frame) else {
-                throw TileFailure("An app could not fit its tile. Try fewer windows.")
+                  let origin = AXValueCreate(.cgPoint, &point) else { throw TileFailure("Invalid frame.") }
+            // Reassert the origin after the last size change. A resize can
+            // initially clamp a window to the wrong edge of its display.
+            for (key, value) in [(kAXSizeAttribute, dimensions), (kAXPositionAttribute, origin),
+                                 (kAXSizeAttribute, dimensions), (kAXPositionAttribute, origin)] {
+                let result = AXUIElementSetAttributeValue(element, key as CFString, value)
+                guard result == .success else {
+                    let actual = WindowTiler.frame(element)
+                    throw TileFailure("\(label) \(key) failed (\(result.rawValue)). Requested \(TileGrid.describe(frame)), observed \(TileGrid.describe(actual)).")
+                }
             }
+            try TileGrid.verify(frame, label: label) { WindowTiler.frame(element) }
         }
     }
 
@@ -182,7 +211,7 @@ final class WindowTiler {
             guard AXUIElementIsAttributeSettable(element, key as CFString, &writable) == .success,
                   writable.boolValue else { throw failure }
         }
-        return Window(app: app, element: element, original: rect)
+        return Window(app: app, element: element, original: rect, label: source.callsign.rawValue)
     }
 
     private static func attribute(_ element: AXUIElement, _ key: String) -> (AXError, CFTypeRef?) {
