@@ -257,10 +257,13 @@ public final class MapModel {
 
     /// Curated mode: the system picker. Choosing a window there is the user's consent to
     /// show that window, so its source is marked as pixels allowed.
-    public func pickWindow() async {
-        guard let store else { return }
+    @discardableResult
+    public func pickWindow() async -> SourceID? {
+        guard !isPicking else { return nil }
+        notice = nil
+        guard let store else { return nil }
         do {
-            guard let window = try await capture.pickWindow() else { return }
+            guard let window = try await capture.pickWindow() else { return nil }
             ignoredWindowIDs.remove(window.binding.windowID)
             let existing = store.sources.first {
                 $0.binding?.windowID == window.binding.windowID
@@ -271,16 +274,22 @@ public final class MapModel {
                 sourceID = existing.id
             } else {
                 let plan = ReconciliationPlan(newWindows: [window])
-                guard let created = WindowReconciler.apply(plan, to: store).first else { return }
+                guard let created = WindowReconciler.apply(plan, to: store).first else { return nil }
                 sourceID = created.id
             }
             store.setPixelConsent(.pixelsAllowed, for: sourceID)
             notice = nil
             storeChanged()
+            return sourceID
         } catch {
             notice = MapCaptureController.describe(error)
+            return nil
         }
     }
+
+    public var isPicking: Bool { capture.isPicking }
+
+    public func cancelPicking() { capture.cancelPicking() }
 
     /// Full Map. Call only from the explicit, explained control.
     public func enableFullMap() async {

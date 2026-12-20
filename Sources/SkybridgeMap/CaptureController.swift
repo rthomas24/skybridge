@@ -42,6 +42,8 @@ public enum CaptureEvent: @unchecked Sendable {
 public enum CaptureError: Error, Hashable, Sendable {
     case refused(CaptureRefusal)
     case pickerBusy
+    case pickerTimedOut
+    case pickerLimit
     /// The picker returned something that is not exactly one identifiable window.
     case pickedContentNotIdentified
     /// The user picked a window of an excluded app. Nothing is kept.
@@ -57,6 +59,10 @@ public enum CaptureError: Error, Hashable, Sendable {
         case .refused(.notPicked): return "Pick that window first."
         case .refused(.notAuthorized): return "Screen Recording is not granted."
         case .refused: return "That source has no window to capture."
+        case .pickerTimedOut:
+            return "No window was received within 30 seconds. Dismiss any open macOS picker, then try Add a window again."
+        case .pickerLimit:
+            return "Remove a preview before adding another. Skybridge supports up to 12 live windows."
         case .pickerBusy: return "The window picker is already open."
         case .pickedContentNotIdentified:
             return "Skybridge could not tell which single window was picked. Nothing was shared."
@@ -81,6 +87,8 @@ public protocol CaptureBackend: AnyObject {
     func requestBroadAccess() async -> CaptureAuthorization
     /// Shows the system window picker. Returns nil if the user cancels.
     func presentPicker(excludedBundleIDs: [String]) async throws -> DiscoveredWindow?
+    /// End only the pending picker operation, resuming presentPicker with nil.
+    func cancelPicker()
     /// Whether the user has picked this window in the system picker this session.
     func hasPickedContent(windowID: UInt32) -> Bool
     func forgetPickedContent(windowID: UInt32)
@@ -151,6 +159,17 @@ public final class MapCaptureController: CaptureControlling {
         self.authorization = backend.preflightAuthorization()
     }
 
+    static let pickerLimit = 12
+    var pickerTimeout: Duration = .seconds(30)
+    private var pickerID: UUID?
+    public var isPicking: Bool { pickerID != nil }
+
+    public func cancelPicking() {
+        guard isPicking else { return }
+        pickerID = nil
+        backend.cancelPicker()
+    }
+
     public var activeStreamCount: Int { continuations.count }
 
     public func isStreaming(_ sourceID: SourceID) -> Bool {
@@ -195,14 +214,46 @@ public final class MapCaptureController: CaptureControlling {
 
     public func pickWindow() async throws -> DiscoveredWindow? {
         let policy = policy()
+        guard !isPicking else { throw CaptureError.pickerBusy }
+        guard activeStreamCount < Self.pickerLimit else { throw CaptureError.pickerLimit }
+        try Task.checkCancellation()
+        let id = UUID()
+        pickerID = id
+        var expired = false
+        let timeout = Task { @MainActor [weak self, delay = pickerTimeout] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, self.pickerID == id else { return }
+            expired = true
+            self.backend.cancelPicker()
+        }
+        defer {
+            timeout.cancel()
+            if pickerID == id { pickerID = nil }
+        }
         let requestedSession = session
         var excluded = Array(policy.excludedBundleIDs).sorted()
         if let own = Bundle.main.bundleIdentifier { excluded.append(own) }
-        guard let window = try await backend.presentPicker(excludedBundleIDs: excluded) else {
+        let response: DiscoveredWindow?
+        do {
+            response = try await withTaskCancellationHandler {
+                try await backend.presentPicker(excludedBundleIDs: excluded)
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    guard self?.pickerID == id else { return }
+                    self?.cancelPicking()
+                }
+            }
+        } catch {
+            guard pickerID == id, !Task.isCancelled else { return nil }
+            throw error
+        }
+        guard pickerID == id, requestedSession == session, !Task.isCancelled else {
+            if let response { backend.forgetPickedContent(windowID: response.binding.windowID) }
             return nil
         }
-        guard requestedSession == session else {
-            backend.forgetPickedContent(windowID: window.binding.windowID)
+        // A real reply may have won the continuation race just before the watchdog.
+        guard let window = response else {
+            if expired { throw CaptureError.pickerTimedOut }
             return nil
         }
         // The picker is asked to leave excluded apps out, but the rule is checked here too.
@@ -230,6 +281,7 @@ public final class MapCaptureController: CaptureControlling {
     /// Back to Curated. Every stream ends; only windows picked in the system picker can
     /// start again.
     public func useCuratedMode() {
+        cancelPicking()
         session += 1
         guard mode != .curated else { return }
         endAllStreams()
@@ -331,6 +383,7 @@ public final class MapCaptureController: CaptureControlling {
     }
 
     public func stopAllCapture() {
+        cancelPicking()
         session += 1
         endAllStreams()
         // Also forgets the windows picked in Curated mode: after a stop, sharing a window

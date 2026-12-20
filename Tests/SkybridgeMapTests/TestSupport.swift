@@ -28,6 +28,14 @@ func window(
 final class FakeCaptureBackend: CaptureBackend {
     var preflight: CaptureAuthorization = .notDetermined
     var broadAccessResult: CaptureAuthorization = .authorized
+    var holdPicker = false
+    var pickerError: Error?
+    private var pending: CheckedContinuation<DiscoveredWindow?, Never>?
+    func cancelPicker() {
+        pending?.resume(returning: nil)
+        pending = nil
+    }
+
     var pickerResult: DiscoveredWindow?
     var pickerExclusions: [[String]] = []
     var picked: Set<UInt32> = []
@@ -52,6 +60,8 @@ final class FakeCaptureBackend: CaptureBackend {
 
     func presentPicker(excludedBundleIDs: [String]) async throws -> DiscoveredWindow? {
         pickerExclusions.append(excludedBundleIDs)
+        if let pickerError { throw pickerError }
+        if holdPicker { return await withCheckedContinuation { pending = $0 } }
         beforeReply?()
         if let pickerResult { picked.insert(pickerResult.binding.windowID) }
         return pickerResult

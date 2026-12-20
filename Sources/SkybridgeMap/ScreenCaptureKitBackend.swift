@@ -30,7 +30,8 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
     private var shareableWindows: [UInt32: SCWindow] = [:]
     private var streams: [SourceID: StreamBox] = [:]
     private var pickerContinuation: CheckedContinuation<SCContentFilter?, Error>?
-    private var isObservingPicker = false
+    private var observer: PickerObserver?
+    private var presentationID: UUID?
     private let sampleQueue = DispatchQueue(label: "skybridge.map.thumbnails", qos: .utility)
 
     init(windowList: any WindowListProviding = QuartzWindowListProvider()) {
@@ -72,18 +73,25 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
         configuration.excludedBundleIDs = excludedBundleIDs
         configuration.allowsChangingSelectedContent = false
         picker.defaultConfiguration = configuration
-        if !isObservingPicker {
-            picker.add(self)
-            isObservingPicker = true
+        // The SDK documents this as a gate on new (unassociated) picker UI.
+        // Never rely on an implicit default when another capture already exists.
+        picker.maximumStreamCount = MapCaptureController.pickerLimit
+        let id = UUID()
+        presentationID = id
+        defer { if presentationID == id { presentationID = nil } }
+        let request = PickerObserver(id: id) { [weak self] token, result in
+            guard let self, self.observer?.id == token else { return }
+            self.finishPicker(result)
         }
-        picker.isActive = true
-
+        observer = request
         let filter = try await withCheckedThrowingContinuation {
             (continuation: CheckedContinuation<SCContentFilter?, Error>) in
             pickerContinuation = continuation
+            picker.add(request)
+            picker.isActive = true
             picker.present(using: .window)
         }
-        guard let filter else { return nil }
+        guard presentationID == id, !Task.isCancelled, let filter else { return nil }
         let window = try identify(filter)
         pickedFilters[window.binding.windowID] = (filter, window)
         return window
@@ -123,9 +131,18 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
         pickedFilters.removeValue(forKey: windowID)
     }
 
+    func cancelPicker() {
+        // No public dismiss API. End our wait and detach without tearing down
+        // another window's active stream or its filter.
+        presentationID = nil
+        finishPicker(.success(nil))
+    }
+
     private func finishPicker(_ result: Result<SCContentFilter?, Error>) {
         guard let continuation = pickerContinuation else { return }
         pickerContinuation = nil
+        if let observer { SCContentSharingPicker.shared.remove(observer) }
+        observer = nil
         continuation.resume(with: result)
     }
 
@@ -213,6 +230,7 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
         all.forEach(end)
         pickedFilters.removeAll()
         shareableWindows.removeAll()
+        presentationID = nil
         finishPicker(.success(nil))
         SCContentSharingPicker.shared.isActive = false
     }
@@ -235,32 +253,32 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
     }
 }
 
-extension ScreenCaptureKitBackend: SCContentSharingPickerObserver {
-    private struct FilterBox: @unchecked Sendable { let filter: SCContentFilter }
+/// One observer per presentation. Ignore changes to existing streams and callbacks
+/// already queued for a previous presentation, even if a retry is now underway.
+private final class PickerObserver: NSObject, SCContentSharingPickerObserver, @unchecked Sendable {
+    let id: UUID
+    let complete: @MainActor (UUID, Result<SCContentFilter?, Error>) -> Void
 
-    nonisolated func contentSharingPicker(
-        _ picker: SCContentSharingPicker, didCancelFor stream: SCStream?
-    ) {
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated { self.finishPicker(.success(nil)) }
-        }
+    init(id: UUID, complete: @escaping @MainActor (UUID, Result<SCContentFilter?, Error>) -> Void) {
+        self.id = id
+        self.complete = complete
     }
 
-    nonisolated func contentSharingPicker(
-        _ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter,
-        for stream: SCStream?
-    ) {
-        let box = FilterBox(filter: filter)
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated { self.finishPicker(.success(box.filter)) }
-        }
+    func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
+        guard stream == nil else { return }
+        DispatchQueue.main.async { self.complete(self.id, .success(nil)) }
     }
 
-    nonisolated func contentSharingPickerStartDidFailWithError(_ error: Error) {
-        let message = error.localizedDescription
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated { self.finishPicker(.failure(CaptureError.backend(message))) }
-        }
+    func contentSharingPicker(
+        _ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?
+    ) {
+        guard stream == nil else { return }
+        DispatchQueue.main.async { self.complete(self.id, .success(filter)) }
+    }
+
+    func contentSharingPickerStartDidFailWithError(_ error: Error) {
+        let message = "macOS could not start the window picker. Try Add a window again. " + error.localizedDescription
+        DispatchQueue.main.async { self.complete(self.id, .failure(CaptureError.backend(message))) }
     }
 }
 
