@@ -316,13 +316,15 @@ import Testing
         #expect(world.store.excerpts == [excerpt])
 
         _ = await world.service.recapture(excerpt.id)
+        let second = try #require(world.service.images.candidate(for: excerpt.id))
         world.service.replaceWithCurrent(excerpt.id)
         let replaced = try #require(world.store.excerpts.first)
         #expect(replaced.id == excerpt.id)
         #expect(replaced.capturedAt == later)
         #expect(replaced.freshness == .snapshot)
         #expect(replaced.locator == excerpt.locator)
-        #expect(world.service.image(for: excerpt.id) === candidate.image)
+        #expect(world.service.image(for: excerpt.id) === second.image)
+        #expect(world.service.image(for: excerpt.id) !== cited)
         #expect(world.service.images.candidate(for: excerpt.id) == nil)
         #expect(world.service.images.heldPictureCount == 1)
     }
