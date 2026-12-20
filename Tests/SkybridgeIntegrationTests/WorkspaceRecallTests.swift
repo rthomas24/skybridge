@@ -23,15 +23,32 @@ import Testing
         let entry = try #require(library.matching("morning"))
         #expect(library.resolve(entry, in: store).map(\.id) == chosen.map(\.id))
         #expect(store.sources.allSatisfy { $0.pixelConsent == .aliasOnly })
+        #expect(library.action(for: entry, in: store) == "Replace")
+        #expect(WorkflowLibrary.label(chosen[0], in: store) == "Private app · Window 3")
+        store.privacy.showsWindowTitles = true
+        store.updateSource(chosen[0].id) { $0.windowTitle = UntrustedText("Internal") }
+        #expect(WorkflowLibrary.label(chosen[0], in: store).contains("Internal"))
+        #expect(!WorkflowLibrary.label(chosen[1], in: store).contains("Internal"))
+        store.sourcesHidden = true
+        #expect(!WorkflowLibrary.label(chosen[0], in: store).contains("Internal"))
+        store.sourcesHidden = false
+        store.privacy.showsWindowTitles = false
+        store.setPixelConsent(.pixelsAllowed, for: chosen[0].id)
+        #expect(WorkflowLibrary.label(chosen[0], in: store).contains("Internal"))
+        store.setPixelConsent(.aliasOnly, for: chosen[0].id)
+        #expect(!WorkflowLibrary.label(chosen[0], in: store).contains("Internal"))
         let data = try JSONEncoder().encode(entry)
         let text = String(decoding: data, as: UTF8.self)
         #expect(!text.contains("Private") && !text.contains("windowID") && !text.contains("handles"))
         store.updateSource(windows[0].id) { $0.binding?.processID = 100 }
         #expect(library.resolve(entry, in: store).count == 1)
+        #expect(library.action(for: entry, in: store) == "Relink")
+        #expect(WorkflowLibrary.label(windows[0], in: store) == "Window unavailable")
         #expect(!library.save("Morning", windows: chosen, in: store))
         let restarted = WorkflowLibrary(defaults: defaults)
         let unlinked = try #require(restarted.entries.first)
         #expect(unlinked.count == 2)
+        #expect(restarted.action(for: unlinked, in: store) == "Relink")
         #expect(restarted.resolve(unlinked, in: store).isEmpty)
         #expect(restarted.save("Morning", windows: [windows[1]], in: store))
         #expect(restarted.entries.count == 1)

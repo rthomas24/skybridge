@@ -36,6 +36,17 @@ import SwiftUI
         }
     }
 
+    func action(for entry: Entry?, in store: WorkspaceStore) -> String {
+        guard let entry else { return "Save" }
+        return resolve(entry, in: store).count == entry.count ? "Replace" : "Relink"
+    }
+
+    static func label(_ pending: Source, in store: WorkspaceStore) -> String {
+        guard let current = store.source(pending.id), current.binding != nil,
+              current.binding == pending.binding else { return "Window unavailable" }
+        return WindowLabel.name(for: current, among: store.sources, policy: store.privacy, hidden: store.sourcesHidden)
+    }
+
     @discardableResult
     func save(_ title: String, windows: [Source], in store: WorkspaceStore) -> Bool {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -97,7 +108,7 @@ struct WorkflowMenu: View {
                 Menu("Manage workspaces") {
                     ForEach(library.entries) { entry in
                         Menu(entry.name) {
-                            Button("Replace with current windows…") { edit(entry.name) }.disabled(windows.isEmpty)
+                            Button("\(library.action(for: entry, in: store)) with current windows…") { edit(entry.name) }.disabled(windows.isEmpty)
                             Button("Remove", role: .destructive) { library.remove(entry.id) }
                         }
                     }
@@ -110,7 +121,8 @@ struct WorkflowMenu: View {
         .sheet(isPresented: $editing, onDismiss: { pending = [] }) {
             VStack(alignment: .leading, spacing: 16) {
                 let existing = library.matching(trimmed)
-                Text(existing == nil ? "Save workspace" : "Replace workspace").font(.title2.bold())
+                let action = library.action(for: existing, in: store)
+                Text("\(action) workspace").font(.title2.bold())
                 TextField("Workspace name", text: $name)
                     .textFieldStyle(.roundedBorder).onChange(of: name) { issue = nil }
                 if let existing {
@@ -120,8 +132,20 @@ struct WorkflowMenu: View {
                     Text("Select the windows you want, then reopen this workspace to link them.")
                 } else {
                     Text("Use the current group of \(pending.count) windows.")
-                    Text(pending.map { store.privacy.displayName(for: $0) }.joined(separator: " · "))
-                        .foregroundStyle(.secondary).lineLimit(3)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(pending.enumerated()), id: \.element.id) { index, source in
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
+                                        .frame(width: 22, alignment: .trailing)
+                                    Text(verbatim: WorkflowLibrary.label(source, in: store))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(height: min(180, CGFloat(pending.count) * 42))
+                    .scrollBounceBehavior(.basedOnSize)
                 }
                 Text("The name and count stay on this Mac. Relink windows after restarting. Sharing still requires permission.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -129,7 +153,7 @@ struct WorkflowMenu: View {
                 HStack {
                     Spacer()
                     Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
-                    Button(existing == nil ? "Save" : "Replace") {
+                    Button(action) {
                         if library.save(trimmed, windows: pending, in: store) {
                             editing = false
                         } else { issue = "A window changed. Select the group again." }
