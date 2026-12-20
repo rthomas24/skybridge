@@ -151,6 +151,20 @@ final class SpyServices: CaptureControlling, EphemeralImageHolding, WindowActiva
         #expect(store.sources.first?.pixelConsent == .pixelsAllowed)
     }
 
+    @Test func switchingTasksDropsUnrelatedReferencesAndFocus() async {
+        let (store, _) = makeStore()
+        let first = store.addTask(name: "First")
+        let second = store.addTask(name: "Second")
+        let source = store.addSource(from: window(1, app: "Editor", bundle: "dev.editor"), in: first.id)
+        await store.perform(.setTarget(source.callsign), origin: .commandField)
+        await store.perform(.enlarge(source.callsign), origin: .commandField)
+        await store.perform(.go(second.callsign), origin: .commandField)
+        #expect(store.status == nil)
+        #expect(store.comparedSourceIDs.isEmpty)
+        #expect(store.enlargedSourceID == nil)
+        #expect(store.task(first.id)?.targetSourceID == source.id)
+    }
+
     @Test func viewCommandsCannotUndoHide() async {
         let (store, _) = makeStore()
         let source = store.addSource(from: window(1, app: "Editor", bundle: "dev.editor"))

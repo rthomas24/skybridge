@@ -9,10 +9,14 @@ import SwiftUI
 /// every view so a pointer can find them without re-reading the screen.
 struct RootView: View {
     @Bindable var store: WorkspaceStore
+    @State private var panel: WorkPanel?
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderBar(store: store)
+            HeaderBar(store: store) {
+                if panel == nil { panel = WorkPanel(store: store, screen: NSApp.mainWindow?.screen) }
+                panel?.orderFront(nil)
+            }
             Divider()
             StatusStripView(store: store)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -30,6 +34,10 @@ struct RootView: View {
             Divider()
             CommandBar(store: store)
         }
+        .onDisappear { panel?.close() }
+        .onChange(of: store.selectedView) {
+            if store.selectedView != .work { panel?.close() }
+        }
         .onChange(of: store.snapshot()) {
             try? store.save()
         }
@@ -38,6 +46,7 @@ struct RootView: View {
 
 private struct HeaderBar: View {
     @Bindable var store: WorkspaceStore
+    let openPanel: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -52,6 +61,11 @@ private struct HeaderBar: View {
                 Button(view.title) { run(.show(view), "header.\(view.rawValue)") }
                     .buttonStyle(HeaderButtonStyle(isSelected: store.selectedView == view))
                     .accessibilityAddTraits(store.selectedView == view ? .isSelected : [])
+            }
+            if store.selectedView == .work, store.currentTask != nil {
+                Button("Float Work", action: openPanel)
+                    .buttonStyle(HeaderButtonStyle(isSelected: false))
+                    .help("Keep the status, plan and references beside your editor")
             }
             Divider().frame(height: 20)
             Button("Back") { run(.back, "header.back") }

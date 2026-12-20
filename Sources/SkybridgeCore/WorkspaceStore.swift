@@ -39,7 +39,18 @@ public final class WorkspaceStore {
     public private(set) var callsigns = CallsignAllocator()
     public var privacy: PrivacyPolicy = .default
     public var selectedView: WorkspaceView = .map
-    public var currentTaskID: TaskID?
+    public var currentTaskID: TaskID? {
+        didSet {
+            guard oldValue != currentTaskID else { return }
+            // A comparison from the previous task must never follow us into Work.
+            comparedSourceIDs = []
+            enlargedSourceID = nil
+            if status != nil {
+                status = nil
+                services.status?.setIntendedTarget(nil)
+            }
+        }
+    }
     /// Sources placed side by side in Compare, in order.
     public var comparedSourceIDs: [SourceID] = []
     public var enlargedSourceID: SourceID?

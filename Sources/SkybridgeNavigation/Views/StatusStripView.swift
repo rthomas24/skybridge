@@ -150,3 +150,47 @@ private struct StripRule: Shape {
         return path
     }
 }
+
+/// The floating panel shares the strip's evidence expiry and privacy rules. It has no
+/// controls that can activate a target or grant a permission.
+public struct WorkSummary: View {
+    private let store: WorkspaceStore
+    private let task: WorkTask
+
+    public init(store: WorkspaceStore, task: WorkTask) {
+        self.store = store
+        self.task = task
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("\(task.callsign.rawValue) · \(task.name)").font(NavStyle.heading).lineLimit(1)
+            if let status = store.status, task.targetSourceID == status.target.sourceID,
+               let source = store.source(status.target.sourceID) {
+                TimelineView(.periodic(from: .now, by: 1)) { tick in
+                    let content = StatusStripContent.make(
+                        status: status, now: tick.date,
+                        context: StripContext(
+                            accessibilityState: store.navigationController?.accessibilityState ?? .optedOut,
+                            unresolvedAttemptAt: store.navigationController?.unresolvedAttemptAt,
+                            recheckArmed: store.navigationController?.recheckArmedUntil != nil,
+                            maxAge: store.navigationController?.maxAge ?? FocusEvidence.defaultMaxAge))
+                    Text("\(source.callsign.rawValue) · \(content.plainText)")
+                        .font(NavStyle.bodyStrong).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text("No confirmed target · focus unknown").font(NavStyle.bodyStrong)
+            }
+            Divider()
+            Text("Last verified · " + PlanCardSummary.lastVerified(task.plan))
+                .lineLimit(3)
+            if let step = task.plan.currentStep {
+                Text("\(PlanCardSummary.label(for: step.state)) · \(step.text)")
+                    .font(NavStyle.bodyStrong).lineLimit(3)
+            }
+        }
+        .font(NavStyle.body)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

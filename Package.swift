@@ -28,6 +28,9 @@ let package = Package(
             name: "Skybridge",
             dependencies: ["SkybridgeCore", "SkybridgeMap", "SkybridgeLenses", "SkybridgeNavigation"]
         ),
+        .testTarget(name: "SkybridgeIntegrationTests", dependencies: [
+            "Skybridge", "SkybridgeMap", "SkybridgeNavigation", "SkybridgeLenses", "SkybridgeCore"
+        ]),
         .testTarget(name: "SkybridgeCoreTests", dependencies: ["SkybridgeCore"]),
         .testTarget(name: "SkybridgeMapTests", dependencies: ["SkybridgeMap"]),
         .testTarget(name: "SkybridgeLensesTests", dependencies: ["SkybridgeLenses"]),
