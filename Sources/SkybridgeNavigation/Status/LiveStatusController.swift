@@ -30,7 +30,7 @@ final class LiveStatusController: StatusControlling {
 
     @ObservationIgnored private var machine: NavigationStatusMachine
     @ObservationIgnored private weak var store: WorkspaceStore?
-    @ObservationIgnored private let provider: any FocusAssessing
+    @ObservationIgnored let provider: any FocusAssessing
     @ObservationIgnored private let environment: NavigationEnvironment
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
@@ -258,6 +258,13 @@ final class LiveStatusController: StatusControlling {
         lastShortfall = nil
         provider.watch(store.status?.target)
         publish()
+    }
+
+    /// Delivers a finished check, as a late callback would. For tests.
+    func applyForTesting(
+        _ assessment: FocusAssessment, for target: TargetDescriptor
+    ) -> EvidenceDisposition {
+        apply(assessment, for: target)
     }
 
     @discardableResult
