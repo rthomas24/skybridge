@@ -24,6 +24,12 @@ enum TileGrid {
         }
     }
 
+    /// Keep small windows at their actual size when the whole group fits.
+    static func placement(_ original: CGRect, in cell: CGRect) -> CGRect {
+        CGRect(x: (cell.midX - original.width/2).rounded(), y: (cell.midY - original.height/2).rounded(),
+               width: original.width, height: original.height)
+    }
+
     static func describe(_ rect: CGRect?) -> String {
         guard let rect else { return "unavailable" }
         return String(format: "%.1f×%.1f at %.1f,%.1f", rect.width, rect.height, rect.minX, rect.minY)
@@ -121,23 +127,27 @@ final class WindowTiler {
         }
         // Resolve the entire group before moving any window.
         let windows = try sources.map { try Self.resolve($0) }
-        try transaction.run(zip(windows, destinations).map { window, destination in
-            TileTransaction.Move(preflight: {
+        let fits = !focus && zip(windows, destinations).allSatisfy {
+            $0.original.width <= $1.width && $0.original.height <= $1.height
+        }
+        try transaction.run(zip(windows, destinations).map { window, cell in
+            let destination = fits ? TileGrid.placement(window.original, in: cell) : cell
+            return TileTransaction.Move(preflight: {
                 guard let current = Self.frame(window.element),
                       TileGrid.matches(current, window.original) else {
-                    throw TileFailure("A window changed during layout. Refresh and retry.")
+                    throw TileFailure("\(window.label) changed during layout. Refresh and retry.")
                 }
             }, apply: {
                 try window.move(to: destination)
                 guard AXUIElementPerformAction(window.element, kAXRaiseAction as CFString) == .success else {
-                    throw TileFailure("An app declined to raise its window.")
+                    throw TileFailure("Could not raise \(window.label).")
                 }
             }, undo: {
                 // Never resolve a replacement window by name, bounds or a reused ID.
                 guard !window.app.isTerminated else { return }
                 let (status, _) = Self.attribute(window.element, kAXRoleAttribute)
                 if status == .invalidUIElement { return }
-                guard status == .success else { throw TileFailure("Window unavailable.") }
+                guard status == .success else { throw TileFailure("\(window.label) unavailable.") }
                 try window.move(to: window.original)
             })
         })
@@ -155,6 +165,12 @@ final class WindowTiler {
             var point = frame.origin
             guard let dimensions = AXValueCreate(.cgSize, &size),
                   let origin = AXValueCreate(.cgPoint, &point) else { throw TileFailure("Invalid frame.") }
+            if WindowTiler.frame(element)?.size == frame.size {
+                let result = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, origin)
+                guard result == .success else { throw TileFailure("Could not move \(label) (\(result.rawValue)).") }
+                try TileGrid.verify(frame, label: label) { WindowTiler.frame(element) }
+                return
+            }
             // Reassert the origin after the last size change. A resize can
             // initially clamp a window to the wrong edge of its display.
             for (key, value) in [(kAXSizeAttribute, dimensions), (kAXPositionAttribute, origin),
@@ -170,7 +186,7 @@ final class WindowTiler {
     }
 
     private static func resolve(_ source: Source) throws -> Window {
-        let failure = TileFailure("Cannot uniquely match or resize \(source.callsign). Check overlapping windows, full screen and sheets.")
+        let failure = TileFailure("Cannot uniquely match or resize \(source.alias). Check overlapping windows, full screen and sheets.")
         guard source.kind == .window, source.availability == .available,
               !PrivacyPolicy.default.isExcluded(source), let binding = source.binding,
               binding.processID != ProcessInfo.processInfo.processIdentifier,
@@ -211,7 +227,7 @@ final class WindowTiler {
             guard AXUIElementIsAttributeSettable(element, key as CFString, &writable) == .success,
                   writable.boolValue else { throw failure }
         }
-        return Window(app: app, element: element, original: rect, label: source.callsign.rawValue)
+        return Window(app: app, element: element, original: rect, label: source.alias)
     }
 
     private static func attribute(_ element: AXUIElement, _ key: String) -> (AXError, CFTypeRef?) {

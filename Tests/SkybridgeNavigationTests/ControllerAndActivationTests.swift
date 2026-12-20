@@ -256,6 +256,31 @@ import Testing
         return await rig.store.services.activator!.activate(current, authorizedBy: command)
     }
 
+    @Test func desktopOpenUsesExistingTrustOnlyForRaise() async {
+        for allowed in [true, false] {
+            let rig = Rig()
+            rig.desktop.trusted = allowed
+            let feedback = await rig.store.perform(.go(rig.source.callsign), origin: .chrome(control: "desktop.open"))
+            guard case .done = feedback else { Issue.record("Activation failed"); return }
+            #expect(rig.desktop.activationRequests == [Fixture.targetPID])
+            #expect(rig.desktop.raiseCount == (allowed ? 1 : 0))
+            #expect(rig.desktop.readCount == 0)
+            #expect(rig.desktop.promptCount == 0)
+            #expect(!rig.store.privacy.usesAccessibilityForFocusEvidence)
+        }
+    }
+
+    @Test func lateRaiseIsVerifiedEvenIfTheAppDeclinesRedundantActivation() async {
+        let rig = Rig()
+        rig.desktop.trusted = true
+        rig.desktop.activationBehaviour = .refuses
+        rig.desktop.settleAfter = rig.desktop.clock.addingTimeInterval(1.0)
+        let result = await rig.store.perform(.go(rig.source.callsign), origin: .chrome(control: "desktop.open"))
+        guard case .done = result else { Issue.record("Missed the delayed activation"); return }
+        #expect(rig.desktop.raiseCount == 1)
+        #expect(rig.desktop.activationRequests.count == 1)
+    }
+
     @Test func activatesAndConfirmsWithoutAccessibility() async {
         let rig = Rig()
         #expect(await go(rig) == .activated)

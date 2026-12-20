@@ -49,7 +49,8 @@ import Testing
         }
         #expect(label() == "Editor · Window 2")
         policy.showsWindowTitles = true
-        #expect(!label().contains("Draft"))
+        #expect(label().contains("Draft 2"))
+        policy.showsWindowTitles = false
         windows[1].pixelConsent = .pixelsAllowed
         #expect(label().contains("Draft 2"))
         #expect(!label(true).contains("Draft"))

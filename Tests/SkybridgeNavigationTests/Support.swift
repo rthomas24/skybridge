@@ -110,6 +110,7 @@ final class FakeDesktop: WindowListQuerying, AccessibilityQuerying, ApplicationA
     private var workspaceHandler: (@MainActor (WorkspaceSignal) -> Void)?
 
     var activationBehaviour = ActivationBehaviour.obeys
+    var settleAfter: Date?
     var activationRequests: [Int32] = []
 
     var environment: NavigationEnvironment {
@@ -124,7 +125,11 @@ final class FakeDesktop: WindowListQuerying, AccessibilityQuerying, ApplicationA
 
     // WindowListQuerying
     func reading(for binding: WindowBinding) -> WindowListReading {
-        WindowListReading(
+        if let settleAfter, clock >= settleAfter {
+            frontPID = binding.processID
+            windowTopmost = true
+        }
+        return WindowListReading(
             ownPID: Fixture.ownPID, targetPID: binding.processID, frontmostPID: frontPID,
             targetProcessRunning: running.contains(binding.processID),
             targetWindowExists: windowExists && binding.windowID == Fixture.windowID,
@@ -139,6 +144,7 @@ final class FakeDesktop: WindowListQuerying, AccessibilityQuerying, ApplicationA
         readCount += 1
         return trusted ? accessibility : nil
     }
+    func focusedWindowMatches(pid: Int32, frame: CGRect) -> Bool { windowTopmost == true }
     func raiseWindow(pid: Int32, frame: CGRect) -> Bool {
         raiseCount += 1
         return raiseSucceeds

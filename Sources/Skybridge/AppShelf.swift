@@ -85,9 +85,9 @@ enum WindowLabel {
         }
         let number = siblings.firstIndex { $0.id == source.id }
         let suffix = siblings.count > 1 ? number.map { " · Window \($0 + 1)" } ?? "" : ""
-        if !hidden, policy.mayShowPixels(of: source), policy.mayShowWindowTitle(of: source),
+        if !hidden, (policy.mayShowPixels(of: source) || policy.mayShowWindowTitle(of: source)),
            let title = source.windowTitle?.displayText(maxLength: 64), !title.isEmpty {
-            return "\(base)\(suffix) — “\(title)”"
+            return "\(base)  ·  “\(title)”"
         }
         return base + suffix
     }
@@ -100,6 +100,7 @@ struct AppShelf: View {
     let store: WorkspaceStore
     let map: MapModel
     let open: (Source) -> Void
+    @State private var search = ""
     @State private var outlines = OutlineMap(desktop: .zero)
 
     private var windows: [Source] {
@@ -112,18 +113,27 @@ struct AppShelf: View {
     }
 
     var body: some View {
-        let items = windows
+        @Bindable var store = store
+        let items = windows.filter { window in
+            search.isEmpty || WindowLabel.name(for: window, among: sources, policy: store.privacy,
+                                               hidden: store.sourcesHidden).localizedCaseInsensitiveContains(search)
+        }
         VStack(spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
-                Text("Windows").font(.system(size: 28, weight: .semibold))
-                Text("\(items.count) on screen").font(.title3).foregroundStyle(.secondary)
+                Text("Choose windows").font(.system(size: 28, weight: .semibold))
+                Button(selection.bindings.isEmpty ? "Select all" : "Clear selection") {
+                    if selection.bindings.isEmpty { selection.toggle(items) } else { selection = WindowGroupSelection() }
+                }.buttonStyle(.bordered).disabled(items.isEmpty)
                 Spacer()
-                Text("Click a window to open its app. Check individual windows to group them.")
-                    .font(.body).foregroundStyle(.secondary)
+                Toggle("Show titles", isOn: $store.privacy.showsWindowTitles)
+                    .toggleStyle(.switch).controlSize(.small)
+                    .help("Show available document names, including unshared windows. Visible to anyone watching.")
+                TextField("Find a window", text: $search)
+                    .textFieldStyle(.roundedBorder).frame(maxWidth: 230)
             }
             if items.isEmpty {
                 ContentUnavailableView("No available windows", systemImage: "macwindow",
-                    description: Text("Bring a window to this desktop or choose one with the system picker."))
+                    description: Text(search.isEmpty ? "Bring a window to this desktop or choose one with the system picker." : "Try another search or clear the filter."))
             } else {
                 GeometryReader { geometry in
                     let width = geometry.size.width
@@ -188,7 +198,7 @@ private struct WindowCard: View {
         VStack(spacing: 0) {
             Button(action: open) {
                 ZStack {
-                    Color.black.opacity(0.19)
+                    Color.white.opacity(0.035)
                     if let frame = map.thumbnail(for: source) {
                         TimelineView(.periodic(from: .now, by: 1)) { tick in
                             let state = map.stateLine(for: source, now: tick.date)
@@ -230,7 +240,7 @@ private struct WindowCard: View {
         .clipShape(edge)
         .background {
             if #available(macOS 26.0, *) {
-                edge.fill(.clear).glassEffect(.regular, in: edge)
+                edge.fill(.black.opacity(0.10)).glassEffect(.clear, in: edge)
             } else {
                 edge.fill(.ultraThinMaterial)
             }

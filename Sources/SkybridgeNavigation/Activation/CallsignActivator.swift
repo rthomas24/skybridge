@@ -10,7 +10,7 @@ import SkybridgeCore
 /// ready for an edit.
 @MainActor
 final class CallsignActivator: WindowActivating {
-    static let verificationAttempts = 6
+    static let verificationAttempts = 16
     static let verificationInterval: TimeInterval = 0.1
 
     private let environment: NavigationEnvironment
@@ -50,30 +50,51 @@ final class CallsignActivator: WindowActivating {
         onFocusDisturbed?(InvalidationEvent(reason: .focusChanged, at: environment.now()))
 
         var raised = false
-        if accessibility, let frame = list.targetWindowFrame {
+        // An explicit desktop Open may raise a window with existing OS trust.
+        // It does not opt the user into reading field or selection evidence.
+        let explicitOpen = command.origin == .chrome(control: "desktop.open")
+        if accessibility && !explicitOpen, let frame = list.targetWindowFrame {
             raised = environment.accessibility.raiseWindow(pid: binding.processID, frame: frame)
         }
-        guard environment.applications.requestActivation(pid: binding.processID) else {
-            return .manualRevealNeeded(
-                reason: "\(source.appName) did not accept the request. Click its window.")
-        }
+        // Raising can itself activate the app. Its subsequent activation request
+        // may be declined as redundant. Observe the actual result in either case.
+        let accepted = environment.applications.requestActivation(pid: binding.processID)
 
+        var attemptedRaise = false
+        if !accepted, explicitOpen, environment.accessibility.isTrusted, let frame = list.targetWindowFrame {
+            raised = environment.accessibility.raiseWindow(pid: binding.processID, frame: frame)
+            attemptedRaise = true
+        }
         var appInFront = false
         for attempt in 0..<Self.verificationAttempts {
             if attempt > 0 { await environment.sleep(Self.verificationInterval) }
+            guard !Task.isCancelled else { return .requestedUnconfirmed }
             list = environment.windowList.reading(for: binding)
             guard list.targetProcessRunning, list.targetWindowExists else { return .sourceUnavailable }
             appInFront = list.frontmostPID == list.targetPID
             guard appInFront else { continue }
-            if accessibility {
+            if explicitOpen, environment.accessibility.isTrusted, let frame = list.targetWindowFrame {
+                // Activating the app can bring its previous key window back over
+                // an earlier raise. Raise once after activation and verify identity.
+                if !attemptedRaise {
+                    attemptedRaise = true
+                    raised = environment.accessibility.raiseWindow(pid: binding.processID, frame: frame)
+                }
+                if environment.accessibility.focusedWindowMatches(pid: binding.processID, frame: frame) {
+                    return .activated
+                }
+            } else if accessibility {
                 if windowHasFocus(binding: binding, list: list) { return .activated }
             } else if list.targetWindowIsTopmostOfApp == true, list.targetWindowOnScreen == true {
                 return .activated
             }
         }
 
+        if !accepted && !appInFront {
+            return .manualRevealNeeded(reason: "Open " + source.appName + " from its Dock icon.")
+        }
         guard appInFront else { return .requestedUnconfirmed }
-        if accessibility {
+        if accessibility || (explicitOpen && environment.accessibility.isTrusted) {
             return raised
                 ? .requestedUnconfirmed
                 : .manualRevealNeeded(

@@ -101,6 +101,16 @@ final class SystemAccessibility: AccessibilityQuerying {
 
     // MARK: Raise
 
+    // Check window identity without reading any field, value, or selection.
+    func focusedWindowMatches(pid: Int32, frame: CGRect) -> Bool {
+        guard isTrusted else { return false }
+        let app = applicationElement(pid)
+        guard let focus = Self.element(app, kAXFocusedWindowAttribute),
+              let windows = Self.elements(app, kAXWindowsAttribute) else { return false }
+        let matches = windows.filter { FocusEvidenceDecider.framesMatch(Self.frame($0), frame) }
+        return matches.count == 1 && CFEqual(focus, matches[0])
+    }
+
     func raiseWindow(pid: Int32, frame: CGRect) -> Bool {
         guard isTrusted else { return false }
         let app = applicationElement(pid)

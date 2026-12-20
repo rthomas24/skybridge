@@ -33,7 +33,9 @@ final class SystemWindowList: WindowListQuerying {
             as? [[String: Any]] ?? []
         let frontOfApp = onScreen.first {
             Self.ownerPID($0) == binding.processID && ($0[kCGWindowLayer as String] as? Int) == 0
+                && (($0[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0
         }
+        reading.targetWindowOnScreen = onScreen.contains { Self.windowID($0) == binding.windowID && Self.ownerPID($0) == binding.processID }
         reading.targetWindowIsTopmostOfApp = frontOfApp.map { Self.windowID($0) == binding.windowID }
         return reading
     }

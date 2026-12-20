@@ -13,7 +13,7 @@ struct SkybridgeApp: App {
     var body: some Scene {
         Window("Skybridge", id: "workspace") {
             RootView(store: store)
-                .frame(minWidth: 900, minHeight: 600)
+                .frame(minWidth: 280, minHeight: 116)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1200, height: 760)
@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        if NSApp.isActive && !DesktopSession.shared.arranged { DesktopSession.shared.show() }
+        if NSApp.isActive && DesktopSession.shared.presenting && !DesktopSession.shared.arranged { DesktopSession.shared.show() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

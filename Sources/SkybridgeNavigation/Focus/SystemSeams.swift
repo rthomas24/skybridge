@@ -57,6 +57,7 @@ protocol AccessibilityQuerying: AnyObject {
     /// One read-only pass. Nil when the app does not answer.
     func read(pid: Int32) -> AccessibilityReading?
     /// Performs the window's own "raise" action. Returns false if no single window matches.
+    func focusedWindowMatches(pid: Int32, frame: CGRect) -> Bool
     func raiseWindow(pid: Int32, frame: CGRect) -> Bool
     /// Starts delivering notifications for one app, replacing any earlier observation.
     func startObserving(

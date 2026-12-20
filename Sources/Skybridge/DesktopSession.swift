@@ -12,6 +12,8 @@ final class DesktopSession {
     var arranged = false
     var demo = false
     var expanded: String?
+    var stackView: SourceStack?
+    var presenting: Bool { original != nil }
     private var original: NSApplication.PresentationOptions?
 
     func install(_ window: NSWindow) {
@@ -22,6 +24,8 @@ final class DesktopSession {
         }
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.isMovable = false
         window.isRestorable = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenNone]
@@ -29,6 +33,12 @@ final class DesktopSession {
     }
 
     func show() {
+        stackView = nil
+        window?.level = .normal
+        window?.isMovableByWindowBackground = false
+        window?.isMovable = false
+        returnPanel?.close()
+        returnPanel = nil
         guard let window, let screen = NSScreen.main ?? window.screen else { return }
         if original == nil { original = NSApp.presentationOptions }
         NSApp.activate()
@@ -43,12 +53,50 @@ final class DesktopSession {
         original = nil
     }
 
-    func arrange(_ windows: [Source]) {
+    @ObservationIgnored private var returnPanel: NSPanel?
+    func offerReturn(on screen: NSScreen?, stack: SourceStack? = nil) {
+        guard let screen, !arranged else { return }
+        let bounds = screen.visibleFrame
+        if let stack, let window {
+            let previous = stackView == nil ? nil : window.frame.origin
+            stackView = stack
+            window.level = .floating
+            window.isMovable = true
+            window.isMovableByWindowBackground = true
+            let height = CGFloat(54 + min(5, stack.sources.count) * 62)
+            let origin = previous ?? CGPoint(x: bounds.maxX - 292, y: bounds.maxY - height - 14)
+            window.setFrame(CGRect(origin: origin, size: CGSize(width: 280, height: height)), display: true)
+            window.orderFrontRegardless()
+            return
+        }
+        window?.orderBack(nil)
+        returnPanel?.close()
+        let button = NSPanel(contentRect: CGRect(x: bounds.maxX - 191, y: bounds.maxY - 60, width: 180, height: 46),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        button.isReleasedWhenClosed = false
+        button.isMovableByWindowBackground = true
+        button.isFloatingPanel = true
+        button.hidesOnDeactivate = false
+        button.level = .floating
+        button.backgroundColor = .clear
+        button.isOpaque = false
+        button.contentView = NSHostingView(rootView: Button {
+            self.show()
+        } label: {
+            Label("Back to Skybridge", systemImage: "arrow.uturn.backward")
+                .font(.headline).frame(width: 180, height: 46).contentShape(Capsule())
+        }.buttonStyle(.plain).desktopGlass(Capsule()))
+        button.orderFrontRegardless()
+        returnPanel = button
+    }
+
+    func arrange(_ windows: [Source], focus: Bool) {
         guard !arranged, let screen = window?.screen else { return }
+        issue = nil
         leave()
         window?.orderBack(nil)
         do {
-            try tiler.arrange(windows, on: screen)
+            try tiler.arrange(windows, on: screen, focus: focus)
         } catch {
             issue = error.localizedDescription
             show()
@@ -79,13 +127,16 @@ final class DesktopSession {
         guard arranged else { return true }
         do { try tiler.restore() } catch { issue = error.localizedDescription }
         arranged = tiler.hasLayout
-        if !arranged { bar?.close(); bar = nil }
+        if !arranged { issue = nil; bar?.close(); bar = nil }
         show()
         return !arranged
     }
 
     func exit() {
         guard restore() else { return }
+        returnPanel?.close()
+        returnPanel = nil
+        stackView = nil
         AppDelegate.store?.stopCaptureAndPurge()
         leave()
         NSApp.hide(nil)

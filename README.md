@@ -17,18 +17,21 @@ signing identity and falls back to ad hoc signing. It does not notarize the buil
 
 ## Try it
 
-- **My Mac** lists running apps and counts eligible on-screen windows. Click a
-  window diagram to switch apps. Select circles to group the windows currently on screen.
-  New windows do not automatically join your selection.
-- **Add a window** uses the macOS picker to share one window. Pick more for a
-  live overview. For group previews, **Preview windows** requests broader Screen
-  Recording access and shows the selected group. Review all windows in an app
-  before sharing it. Anything shown is visible to anyone watching the screen.
-- **Focus left** gives one window more room. Rotate brings the next one around.
-  Drag a title bar onto another to exchange positions. Click a preview to enlarge
-  it and use Open app to edit in the real application. Previews never forward input.
-- **Arrange real windows** moves and resizes two to six eligible windows after
-  confirmation. It requires Accessibility access. The floating Restore windows
+- **My Mac** lets you search and check individual windows. Show titles reveals
+  document names to anyone watching. Select all applies to the filtered list.
+- **Preview selected** uses Screen Recording access. **Add a window** uses
+  the macOS single-window picker. Cancel or wait 30 seconds if it fails to appear.
+  Use Permissions to check access and reopen the relevant System Settings page.
+- Grid previews are read-only and normally capped at the source size. Click to
+  open the real window, then act there. Use the arrows to enlarge. Drag a title
+  bar to swap, or use **Focus left**, **Rotate** and **Equal grid**.
+- **Stack** opens the first window and keeps the group in a floating switcher.
+  Click a row to switch sources. **Back to grid** returns to the comparison.
+- **Workspaces** saves ordered groups for recall. Only the name, count and group
+  identifier persist. Relink after restart. Other previews can remain live while
+  viewing a subset. Use All previews to see them or Stop capture to end all.
+- **Arrange windows** immediately places two to six eligible windows with
+  Accessibility access. Equal layouts preserve size when the group fits. The floating Restore windows
   control returns sizes and positions, without restoring stacking order. Ambiguous
   matches, sheets, fixed sizes and other constraints can prevent arrangement or
   restoration. Restore before quitting. Undo state is in memory only.

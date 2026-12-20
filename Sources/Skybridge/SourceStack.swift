@@ -6,14 +6,14 @@ struct SourceStack: View {
     let store: WorkspaceStore
     let map: MapModel
     let sources: [Source]
-    let current: SourceID
+    let current: SourceID?
     let open: (Source) -> Void
     let back: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             Button(action: back) {
-                Label("Back to Skybridge", systemImage: "arrow.backward")
+                Label(current == nil ? "Unconfirmed · Back to grid" : "Back to grid", systemImage: "arrow.backward")
                     .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).frame(height: 46).contentShape(Rectangle())
             }

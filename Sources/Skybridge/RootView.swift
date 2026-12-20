@@ -10,12 +10,17 @@ struct RootView: View {
     @State private var demoOrder = ["0","1","2","3"]
     @State private var order: [String] = []
     @State private var focus = false
+    @State private var showPermissions = false
+    @State private var access = DesktopAccess.check()
     @State private var picking = false
-    @State private var confirmMove = false
-    @State private var confirmPreview = false
+    @State private var busy = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var preferredScope = DesktopAccess.Scope.screen
+    @State private var outlines = OutlineMap(desktop: .zero)
+    @State private var stacked = false
+    @State private var opening: UUID?
     @State private var selection = WindowGroupSelection()
     @State private var shelf = false
-    @State private var requested: [Source] = []
     private var browsing: Bool { !session.demo && (live.isEmpty || shelf) }
     private var selected: [Source] { selection.resolve(in: store.sources, privacy: store.privacy) }
     @State private var dragging: String?
@@ -23,7 +28,16 @@ struct RootView: View {
     @State private var apps: [NSRunningApplication] = []
 
     private var map: MapModel { MapFeature.model(for: store)! }
+    @State private var group: [SourceID]?
+    @State private var recalling = false
     private var live: [Source] {
+        guard let group else { return shared }
+        return shared.filter { group.contains($0.id) }
+    }
+    private var ordered: [Source] {
+        ids.compactMap { id in live.first { $0.id.description == id } }
+    }
+    private var shared: [Source] {
         guard !map.capture.isStopped else { return [] }
         return store.sources.filter { $0.binding != nil && $0.pixelConsent == .pixelsAllowed &&
             !store.privacy.isExcluded($0) && (map.capture.mode == .fullMap || map.capture.hasPicked($0)) }
@@ -41,13 +55,10 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.05, green: 0.09, blue: 0.16),
-                                    Color(red: 0.11, green: 0.20, blue: 0.29),
-                                    Color(red: 0.04, green: 0.07, blue: 0.13)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                .ignoresSafeArea()
-            RadialGradient(colors: [.teal.opacity(0.32), .clear], center: .bottomLeading,
-                           startRadius: 0, endRadius: 860).ignoresSafeArea()
+            if let stack = session.stackView {
+                stack.ignoresSafeArea()
+            } else {
+            GlassDesktop()
             VStack(spacing: 12) {
                 topBar
                 if let message = session.issue ?? map.notice ?? store.persistenceWarning {
@@ -57,43 +68,39 @@ struct RootView: View {
                     }.padding(8).background(.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
                 }
                 if browsing {
-                    AppShelf(apps: apps, sources: store.sources, selection: $selection)
-                } else { canvas }
+                    AppShelf(apps: apps, sources: store.sources, selection: $selection,
+                             store: store, map: map, open: openWindow).disabled(busy)
+                } else {
+                    if !session.demo {
+                        Text("Read-only previews  ·  Click to open the app, or arrange the real windows to work side by side.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    canvas
+                }
                 tools
             }
             .padding(.horizontal, 26).padding(.bottom, 14).padding(.top, 8)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
         .background(DesktopWindow())
         .buttonStyle(.plain)
         .onExitCommand { escape() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            access = DesktopAccess.check()
+            if session.presenting { stacked = false }
+        }
         .onChange(of: store.sourcesHidden) {
             if store.sourcesHidden { session.expanded = nil }
         }
-        .confirmationDialog("Resize and move these \(requested.count) windows on this display?",
-                            isPresented: $confirmMove) {
-            Button("Arrange real windows") {
-                if let windows = validatedRequest() { session.arrange(windows) }
+        .onChange(of: showPermissions) { access = DesktopAccess.check() }
+        .task(id: live.map(\.binding)) {
+            while !Task.isCancelled {
+                if !live.isEmpty { outlines = OutlineMap.read(live) }
+                try? await Task.sleep(for: .seconds(2))
             }
-        } message: {
-            Text(requested.map { $0.alias + " (" + $0.callsign.rawValue + ")" }.joined(separator: ", ") + "\n\nRequires Accessibility. Restore windows returns them to their previous sizes and positions.")
-        }
-        .confirmationDialog("Preview all \(requested.count) selected windows?", isPresented: $confirmPreview) {
-            Button("Request Screen Recording and start previews") {
-                Task {
-                    await map.enableFullMap()
-                    guard map.capture.mode == .fullMap, let windows = validatedRequest() else { return }
-                    for window in windows { store.setPixelConsent(.pixelsAllowed, for: window.id) }
-                    map.showSources()
-                    map.storeChanged()
-                    selection = WindowGroupSelection()
-                    session.expanded = nil
-                    shelf = false
-                }
-            }
-        } message: {
-            Text(requested.map { $0.alias + " (" + $0.callsign.rawValue + ")" }.joined(separator: ", ") + "\n\nScreen Recording gives broad access. Skybridge will show the selected windows, including covered content, to anyone watching your screen. Use Add a window for the private system picker.")
         }
         .task {
             map.capture.settings = ThumbnailSettings(maxPixelSize: CGSize(width: 1280, height: 800), framesPerSecond: 4)
@@ -102,13 +109,89 @@ struct RootView: View {
                     $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier &&
                         !store.privacy.isExcluded(bundleID: $0.bundleIdentifier)
                 }.sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
-                if (!session.demo || !live.isEmpty) && !picking { await map.refresh() }
+                if (!session.demo || !shared.isEmpty) && !picking { await map.refresh() }
                 try? await Task.sleep(for: .seconds(4))
             }
         }
     }
 
-    private func validatedRequest() -> [Source]? {
+    private func previewSelected() {
+        guard !busy, !picking else { return }
+        access = DesktopAccess.check()
+        guard access.screenRecording else {
+            preferredScope = .screen
+            showPermissions = true
+            return
+        }
+        let requested = selected
+        busy = true
+        session.issue = nil
+        Task {
+            defer { busy = false }
+            await map.enableFullMap()
+            guard map.capture.mode == .fullMap, !map.capture.isStopped, map.notice == nil,
+                  let windows = validatedRequest(requested) else { return }
+            for window in windows { store.setPixelConsent(.pixelsAllowed, for: window.id) }
+            map.showSources()
+            map.storeChanged()
+            if recalling { group = windows.map(\.id) }
+            else if group != nil { group = (live + windows).map(\.id) }
+            recalling = false
+            let first = windows.map { $0.id.description }
+            order = first + ids.filter { !first.contains($0) }
+            selection = WindowGroupSelection()
+            session.expanded = nil
+            shelf = false
+        }
+    }
+
+    private func label(_ source: Source) -> String {
+        WindowLabel.name(for: source, among: store.sources, policy: store.privacy, hidden: store.sourcesHidden)
+    }
+
+    private func openWindow(_ source: Source) {
+        guard let binding = source.binding, let current = store.source(source.id),
+              current.binding == binding, !store.privacy.isExcluded(current) else {
+            session.issue = "That window is no longer available."
+            return
+        }
+        session.issue = nil
+        let request = UUID()
+        opening = request
+        let screen = session.window?.screen
+        session.leave()
+        if !NSApp.isActive { NSApp.activate() }
+        Task {
+            for _ in 0..<8 where !NSApp.isActive {
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            guard opening == request else { return }
+            let feedback = await map.activate(source.callsign, control: "desktop.open")
+            guard opening == request, !NSApp.isHidden else { return }
+            opening = nil
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == binding.processID
+            if front || stacked {
+                let panel = stacked ? SourceStack(store: store, map: map, sources: ordered,
+                    current: feedback.isConfirmed ? source.id : nil, open: openWindow, back: {
+                        opening = nil
+                        stacked = false
+                        session.show()
+                    }) : nil
+                session.offerReturn(on: screen, stack: panel)
+            }
+            switch feedback {
+            case .needsAttention, .refused:
+                if DesktopAccess.check().accessibility {
+                    session.issue = "Couldn’t verify the front window. Check the window title in " + source.appName + "."
+                } else {
+                    session.issue = "To open a particular window in " + source.appName + ", allow Accessibility in Permissions."
+                }
+            default: break
+            }
+        }
+    }
+
+    private func validatedRequest(_ requested: [Source]) -> [Source]? {
         let current = requested.compactMap { store.source($0.id) }
         guard current.count == requested.count, zip(current, requested).allSatisfy({ now, then in
             now.binding != nil && now.binding == then.binding && !store.privacy.isExcluded(now)
@@ -120,7 +203,9 @@ struct RootView: View {
     }
 
     private func escape() {
-        if session.expanded != nil { session.expanded = nil }
+        if session.stackView != nil { stacked = false; session.show() }
+        else if picking { map.cancelPicking() }
+        else if session.expanded != nil { session.expanded = nil }
         else if session.arranged { session.restore() }
         else { session.exit() }
     }
@@ -129,10 +214,31 @@ struct RootView: View {
         HStack(spacing: 10) {
             Image(systemName: "square.grid.2x2.fill").font(.title2).foregroundStyle(accent)
             Text("Skybridge").font(.system(size: 19, weight: .semibold))
+            if !session.demo {
+                WorkflowMenu(store: store, windows: browsing ? selected : ordered) { windows in
+                    session.expanded = nil
+                    focus = false
+                    selection = WindowGroupSelection()
+                    recalling = false
+                    if windows.allSatisfy({ window in shared.contains { $0.id == window.id } }) {
+                        group = windows.map(\.id)
+                        order = windows.map { $0.id.description }
+                        shelf = false
+                    } else {
+                        selection.toggle(windows)
+                        recalling = true
+                        shelf = true
+                    }
+                }.disabled(busy || picking)
+            }
             Spacer()
-            TimelineView(.periodic(from: .now, by: 1)) { tick in
-                Text(tick.date, format: .dateTime.weekday().month().day().hour().minute())
-                    .font(.body.weight(.medium)).monospacedDigit()
+            Button { preferredScope = .screen; showPermissions.toggle() } label: {
+                Label(access.screenRecording && access.accessibility ? "Permissions" : "Set up",
+                      systemImage: access.screenRecording && access.accessibility ? "checkmark.shield" : "hand.raised")
+                    .padding(.horizontal, 13).padding(.vertical, 9).desktopGlass(Capsule())
+            }
+            .popover(isPresented: $showPermissions) {
+                DesktopPermissions(preferred: preferredScope).buttonStyle(.automatic)
             }
             Divider().frame(height: 18).padding(.horizontal, 6)
             Button { session.exit() } label: {
@@ -141,9 +247,9 @@ struct RootView: View {
         }
         .overlay {
             HStack(spacing: 4) {
-                space("Kyoto demo", true)
                 space("My Mac", false)
-            }.padding(4).background(.black.opacity(0.3), in: Capsule())
+                space("Kyoto demo", true)
+            }.padding(4).desktopGlass(Capsule())
         }
         .frame(height: 48)
     }
@@ -160,7 +266,7 @@ struct RootView: View {
             }
         } label: {
             HStack(spacing: 6) {
-                if !demo && !live.isEmpty { Circle().fill(accent).frame(width: 7, height: 7) }
+                if !demo && !shared.isEmpty { Circle().fill(accent).frame(width: 7, height: 7) }
                 Text(name).font(.system(size: 14, weight: .semibold))
             }.padding(.horizontal, 17).padding(.vertical, 8)
                 .background(.white.opacity(active ? 0.19 : 0), in: Capsule())
@@ -171,7 +277,7 @@ struct RootView: View {
         GeometryReader { proxy in
             let items = visible
             let boxes = DesktopLayout.frames(count: items.count, in: proxy.size, focus: focus)
-            ForEach(Array(items.enumerated()), id: \.element) { i, id in
+            ForEach(Array(items.prefix(boxes.count).enumerated()), id: \.element) { i, id in
                 let box = boxes[i]
                 let moving = dragging == id
                 VStack(spacing: 0) {
@@ -192,34 +298,34 @@ struct RootView: View {
                     content(id).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(width: max(1, box.width), height: max(1, box.height))
-                .background(Color(red: 0.085, green: 0.12, blue: 0.16))
-                .clipShape(RoundedRectangle(cornerRadius: 17))
-                .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(.white.opacity(moving ? 0.9 : 0.16)))
-                .shadow(color: .black.opacity(0.24), radius: 12, y: 5)
+                .desktopGlass(RoundedRectangle(cornerRadius: 21))
+                .clipShape(RoundedRectangle(cornerRadius: 21))
+                .overlay(RoundedRectangle(cornerRadius: 21).strokeBorder(.white.opacity(moving ? 0.9 : 0.16)))
+                .shadow(color: .black.opacity(moving ? 0.5 : 0.25), radius: moving ? 28 : 13, y: moving ? 20 : 6)
+                .scaleEffect(moving && !reduceMotion ? 1.045 : 1)
+                .rotation3DEffect(.degrees(moving && !reduceMotion ? 5 : 0), axis: (x: 1, y: -0.4, z: 0))
+                .animation(reduceMotion ? nil : .spring(duration: 0.23), value: moving)
                 .position(x: box.midX, y: box.midY)
                 .offset(moving ? offset : .zero).zIndex(moving ? 2 : 0)
             }
         }.coordinateSpace(name: "desk")
-        .animation(.spring(duration: 0.36, bounce: 0.08), value: visible)
-        .animation(.spring(duration: 0.36, bounce: 0.08), value: focus)
+        .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.08), value: visible)
+        .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.08), value: focus)
     }
 
     private func chrome(_ id: String) -> some View {
         let index = Int(id) ?? 0
         let source = live.first { $0.id.description == id }
-        let name = source.map { $0.callsign.rawValue + "   " + $0.alias }
+        let name = source.map(label)
             ?? ["Travel print", "Itinerary", "Kyoto station", "Shared expenses"][index]
         return HStack(spacing: 10) {
             Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
             Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
             Spacer()
             if let source {
-                Button("Open app") {
-                    Task {
-                        let result = await map.activate(source.callsign)
-                        if case .needsAttention(let text) = result { session.issue = text }
-                    }
-                }
+                Button { openWindow(source) } label: {
+                    Label("Open", systemImage: "arrow.up.forward.app")
+                }.help("Switch to the real app to interact")
                 Button { map.revokePixels(for: source.id); session.expanded = nil } label: {
                     Image(systemName: "xmark.circle")
                 }.help("Remove and stop capturing this window")
@@ -230,6 +336,7 @@ struct RootView: View {
             }.help(session.expanded == id ? "Show all windows" : "Enlarge window")
         }
         .padding(.horizontal, 14).frame(height: 38)
+        .background(.white.opacity(0.07))
         .contentShape(Rectangle()).onTapGesture(count: 2) { toggle(id) }
     }
 
@@ -242,59 +349,76 @@ struct RootView: View {
             if n == 0 { KyotoPoster().onTapGesture { toggle(id) } }
             else { TripWindow(index: n, model: trip) }
         } else if let source = live.first(where: { $0.id.description == id }) {
-            TimelineView(.periodic(from: .now, by: 1)) { tick in
-                let state = map.stateLine(for: source, now: tick.date)
-                ZStack(alignment: .bottomLeading) {
-                    Color.black.opacity(0.5)
-                    if let frame = map.thumbnail(for: source) {
-                        Image(decorative: frame.image, scale: 1).resizable().scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .opacity(map.freshness(for: source, now: tick.date).isPaused ? 0.4 : 1)
-                    }
-                    Label(state.text, systemImage: state.symbolName).padding(7)
-                        .background(.black.opacity(0.88), in: Capsule()).padding(8)
-                }.onTapGesture { toggle(id) }
+            DesktopPreview(source: source, map: map,
+                native: source.binding.flatMap { outlines.frames[$0]?.size },
+                enlarge: session.expanded == id || (focus && ids.first == id)) { openWindow(source) }
+        }
+    }
+
+    private func pick() {
+        guard !picking && !busy else { return }
+        picking = true
+        session.issue = nil
+        Task {
+            let bar = PickerBar(map: map, screen: session.window?.screen)
+            session.leave()
+            session.window?.orderBack(nil)
+            let added = await map.pickWindow()
+            bar.close()
+            picking = false
+            guard !NSApp.isHidden && !Task.isCancelled else { return }
+            session.show()
+            if let added, !map.capture.isStopped {
+                map.showSources()
+                shelf = false
+                session.demo = false
+                session.expanded = nil
+                if group != nil { group?.append(added) }
+                if !order.contains(added.description) {
+                    order = ids.filter { $0 != added.description } + [added.description]
+                }
             }
         }
     }
 
     private var pickButton: some View {
         Button {
-            picking = true
-            Task {
-                session.window?.orderBack(nil)
-                await map.pickWindow()
-                if !NSApp.isHidden && !Task.isCancelled { session.show() }
-                if !live.isEmpty && !map.capture.isStopped {
-                    map.showSources()
-                    shelf = false
-                    session.demo = false
-                    session.expanded = nil
-                }
-                picking = false
-            }
+            if session.stackView != nil { stacked = false; session.show() }
+        else if picking { map.cancelPicking() } else { pick() }
         } label: {
-            Label(picking ? "Choosing…" : "Add a window", systemImage: "plus")
+            Label(picking ? "Cancel picker" : "Add a window", systemImage: picking ? "xmark" : "plus")
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(.black)
                 .padding(.horizontal, 18).padding(.vertical, 12).background(accent, in: Capsule())
-        }.disabled(picking)
+        }.disabled(busy || (!picking && shared.count >= 12))
+        .help("Choose one window privately with the macOS picker")
     }
 
     private var tools: some View {
         HStack(spacing: 18) {
             if browsing {
                 if !live.isEmpty { Button("Back to previews") { shelf = false } }
+                if selected.isEmpty {
+                    Text("Check windows to preview or arrange them").foregroundStyle(.secondary)
+                }
                 if !selected.isEmpty {
-                    Button("Preview \(selected.count) windows…") {
-                        requested = selected
-                        confirmPreview = true
-                    }.disabled(selected.count > 12)
-                    if selected.count > 12 { Text("Select up to 12").foregroundStyle(.secondary) }
+                    Button(busy ? "Starting…" : "Preview selected (\(selected.count))") {
+                        previewSelected()
+                    }.disabled(busy || picking || Set((selected + shared).map(\.id)).count > 12)
+                    if Set((selected + shared).map(\.id)).count > 12 { Text("12 preview limit").foregroundStyle(.secondary) }
                     Button("Clear") { selection = WindowGroupSelection() }
                 }
             } else if session.expanded != nil {
                 Button { session.expanded = nil } label: { Label("Show all", systemImage: "square.grid.2x2") }
             } else if !ids.isEmpty {
+                if !session.demo && !session.arranged {
+                    Button {
+                        if let first = ordered.first {
+                            stacked = true
+                            openWindow(first)
+                        }
+                    } label: { Label("Stack", systemImage: "square.stack.3d.up") }
+                    .help("Open the first real window and keep this group in a floating stack")
+                }
                 Button { focus.toggle() } label: {
                     Label(focus ? "Equal grid" : "Focus left", systemImage: focus ? "square.grid.2x2" : "rectangle.split.2x1")
                 }
@@ -303,25 +427,46 @@ struct RootView: View {
                     if session.demo { demoOrder = Array(next) } else { order = Array(next) }
                 } label: { Label("Rotate", systemImage: "arrow.triangle.2.circlepath") }.disabled(ids.count < 2)
             }
-            if session.demo && live.isEmpty {
+            if session.demo && shared.isEmpty {
                 Text("Drag a title bar to swap windows").foregroundStyle(.secondary)
             }
-            if !live.isEmpty {
-                if !session.demo && !browsing { Button("Apps") { shelf = true } }
-                Button("Stop capture") { store.stopCaptureAndPurge(); session.expanded = nil }
+            if !shared.isEmpty {
+                if !session.demo && shared.count > live.count {
+                    Button("All previews (\(shared.count))") {
+                        group = nil
+                        shelf = false
+                        session.expanded = nil
+                    }
+                }
+                if !session.demo && !browsing { Button("All windows") { shelf = true } }
+                Button("Stop capture") { store.stopCaptureAndPurge(); group = nil; session.expanded = nil }
             }
             if session.arranged {
                 Button("Restore windows") { session.restore() }
             } else if !session.demo && (2...6).contains(browsing ? selected.count : live.count) {
-                Button("Arrange real windows…") {
-                    requested = browsing ? selected : ids.compactMap { id in live.first { $0.id.description == id } }
-                    confirmMove = true
-                }
+                Button("Arrange windows") {
+                    access = DesktopAccess.check()
+                    guard access.accessibility else { preferredScope = .control; showPermissions = true; return }
+                    let requested = browsing ? selected : ordered
+                    if let windows = validatedRequest(requested) { session.arrange(windows.map { source in
+                        var item = source
+                        item.alias = label(source)
+                        return item
+                    }, focus: !browsing && focus) }
+                }.disabled(busy || picking)
             }
             pickButton
         }
         .font(.system(size: 14, weight: .medium))
         .padding(.leading, 20).padding(.trailing, 6).padding(.vertical, 6)
-        .background(.black.opacity(0.42), in: Capsule())
+        .desktopGlass(Capsule())
+    }
+}
+
+
+private extension Optional where Wrapped == CommandFeedback {
+    var isConfirmed: Bool {
+        if case .done = self { return true }
+        return false
     }
 }

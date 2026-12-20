@@ -70,6 +70,27 @@ import Testing
         #expect(h.model.notice == nil)
     }
 
+    @Test func systemStopClearsOldPictureAndRequiresExplicitRecovery() async throws {
+        let h = Harness()
+        h.backend.pickerResult = window(7)
+        let id = try #require(await h.model.pickWindow())
+        await h.settle()
+        let deliver = try #require(h.backend.handlers[id])
+        deliver(.frame(testImage(), capturedAt: Date()))
+        await h.settle()
+        #expect(h.model.frames.count == 1)
+        deliver(.stopped(reason: nil))
+        await h.settle()
+        h.model.syncCapture()
+        await h.settle()
+        #expect(h.model.frames.count == 0)
+        #expect(!h.capture.isStreaming(id))
+        #expect(h.backend.startRequests.count == 1)
+        #expect(await h.model.pickWindow() == id)
+        await h.settle()
+        #expect(h.capture.isStreaming(id))
+    }
+
     @Test func cancelledReplyCannotShareAWindow() async {
         let h = Harness()
         h.backend.pickerResult = window(3)

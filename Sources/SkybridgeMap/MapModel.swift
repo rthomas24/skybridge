@@ -277,6 +277,13 @@ public final class MapModel {
                 guard let created = WindowReconciler.apply(plan, to: store).first else { return nil }
                 sourceID = created.id
             }
+            if capture.streamStates[sourceID] != nil {
+                capture.stopCapture(of: sourceID)
+                consumers.removeValue(forKey: sourceID)?.cancel()
+            }
+            if let title = window.title {
+                store.updateSource(sourceID) { $0.windowTitle = title }
+            }
             store.setPixelConsent(.pixelsAllowed, for: sourceID)
             notice = nil
             storeChanged()
@@ -300,7 +307,10 @@ public final class MapModel {
             notice = nil
         } else {
             store?.privacy.captureMode = .curated
-            notice = "Screen Recording was not granted, so the Map stays Curated. "
+            for source in store?.sources ?? [] where source.pixelConsent == .pixelsAllowed && !capture.hasPicked(source) {
+                revokePixels(for: source.id)
+            }
+            notice = "Screen Recording was not granted. Use Add a window for private sharing. "
                 + "You can grant it in System Settings › Privacy & Security › "
                 + "Screen & System Audio Recording."
         }
@@ -352,13 +362,17 @@ public final class MapModel {
                 }
                 guard !Task.isCancelled else { return }
                 self?.consumers.removeValue(forKey: sourceID)
+                if case .failed = self?.capture.streamStates[sourceID] {
+                    self?.frames.purge(sourceID: sourceID)
+                }
             }
         }
     }
 
     /// Forgets earlier stream failures so the next sync tries them again.
-    public func retryFailedStreams() {
+    public func retryFailedStreams(only requested: SourceID? = nil) {
         for (sourceID, state) in capture.streamStates {
+            if let requested, requested != sourceID { continue }
             if case .failed = state { capture.stopCapture(of: sourceID) }
         }
         syncCapture()

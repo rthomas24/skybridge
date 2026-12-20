@@ -47,3 +47,34 @@ import Testing
         #expect(group.resolve(in: store.sources, privacy: store.privacy).isEmpty)
     }
 }
+
+@Suite struct PreviewSizingTests {
+    @Test func smallWindowsRemainNativeUntilEnlarged() {
+        let size = CGSize(width: 540, height: 452)
+        let pane = CGSize(width: 925, height: 820)
+        for scale in [1.0, 2.0] {
+            let pixels = CGSize(width: 540 * scale, height: 452 * scale)
+            #expect(PreviewSizing.fit(pixels: pixels, native: size, available: pane, enlarge: false) == size)
+            #expect(PreviewSizing.fit(pixels: pixels, native: size, available: pane, enlarge: true).width == 925)
+        }
+    }
+    @Test func largeWindowsFitWithoutCropping() {
+        let size = PreviewSizing.fit(pixels: CGSize(width: 1920, height: 1080), native: nil,
+                                     available: CGSize(width: 800, height: 300), enlarge: false)
+        #expect(size.height == 300 && size.width < 800)
+    }
+}
+
+@Suite struct CompactLayoutTests {
+    @Test func smallWindowsStayAtOriginalScaleWithinTheirOwnCells() throws {
+        let original = CGRect(x: 700, y: 400, width: 540, height: 452)
+        for n in [2,4] {
+            let cells = try TileGrid.frames(count: n, visible: CGRect(x: 0, y: 0, width: 1920, height: 979), primaryHeight: 1080)
+            for cell in cells {
+                let target = TileGrid.placement(original, in: cell)
+                #expect(target.size == original.size)
+                #expect(abs(target.midX - cell.midX) <= 0.5)
+            }
+        }
+    }
+}

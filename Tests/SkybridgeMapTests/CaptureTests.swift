@@ -106,6 +106,10 @@ import Testing
         await h.settle()
         #expect(h.capture.mode == .fullMap)
         #expect(h.store.privacy.captureMode == .fullMap)
+        #expect(h.backend.startRequests.isEmpty)
+        h.store.setPixelConsent(.pixelsAllowed, for: source.id)
+        h.model.syncCapture()
+        await h.settle()
         #expect(h.backend.startRequests.map(\.sourceID) == [source.id])
         #expect(h.backend.startModes == [.fullMap])
     }
