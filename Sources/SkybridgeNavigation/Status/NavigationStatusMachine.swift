@@ -9,6 +9,8 @@ public struct ObservedFocus: Hashable, Sendable {
     public var selection: UntrustedText?
     /// Length of the selected range; 0 is an insertion point. Nil when not read.
     public var selectionLength: Int?
+    /// Kept in memory to detect selection changes when an app omits notifications.
+    var selectionLocation: Int?
 
     public init(
         document: UntrustedText? = nil, field: UntrustedText? = nil,

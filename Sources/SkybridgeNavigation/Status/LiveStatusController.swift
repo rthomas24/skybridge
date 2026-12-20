@@ -37,6 +37,7 @@ final class LiveStatusController: StatusControlling {
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
     /// The held recheck in flight, if any. Tests await it.
     @ObservationIgnored private(set) var armedCheck: Task<Void, Never>?
+    @ObservationIgnored private var activeObservation: ObservedFocus?
     @ObservationIgnored private var reportedClosed: SourceID?
 
     init(
@@ -177,11 +178,23 @@ final class LiveStatusController: StatusControlling {
         if case .activeEditTarget(let target, let evidence) = machine.state,
            now.timeIntervalSince(evidence.checkedAt) >= machine.maxAge / 2 {
             let assessment = await provider.assess(target)
+            guard case .activeEditTarget(target, evidence) = machine.state else { return }
             if let shortfall = assessment.shortfall {
                 lastShortfall = shortfall
                 machine.invalidate(InvalidationEvent(
                     reason: shortfall.invalidationReason, at: environment.now()))
                 publish()
+            } else if let previous = activeObservation, previous != assessment.observed {
+                // A successful read can itself reveal a missed focus or selection event.
+                let reason: InvalidationReason
+                if previous.document != assessment.observed.document {
+                    reason = .documentChanged
+                } else if previous.field != assessment.observed.field {
+                    reason = .focusChanged
+                } else {
+                    reason = .selectionChanged
+                }
+                invalidate(InvalidationEvent(reason: reason, at: environment.now()))
             } else {
                 apply(assessment, for: target)
             }
@@ -275,11 +288,13 @@ final class LiveStatusController: StatusControlling {
         let disposition = machine.apply(
             evidence: assessment.evidence, observed: assessment.observed,
             note: assessment.shortfall?.note, for: target.sourceID, now: environment.now())
+        if disposition == .active { activeObservation = assessment.observed }
         publish()
         return disposition
     }
 
     private func publish() {
+        if machine.state?.kind != .activeEditTarget { activeObservation = nil }
         if unresolvedAttemptAt != machine.unresolvedAttemptAt {
             unresolvedAttemptAt = machine.unresolvedAttemptAt
         }

@@ -72,6 +72,27 @@ import Testing
         #expect(assess(Fixture.reading(list: list)).evidence.facts.isEmpty)
     }
 
+    @Test func contradictoryOrIncompleteReadingsNeverEstablishFocus() {
+        func reject(_ change: (inout FocusReading) -> Void) {
+            var reading = Fixture.reading()
+            change(&reading)
+            let result = assess(reading)
+            #expect(result.shortfall != nil)
+            #expect(!result.evidence.supportsActive(now: t0))
+        }
+        reject { $0.windowList.targetWindowOnScreen = false }
+        reject { $0.windowList.targetWindowOnScreen = nil }
+        reject { $0.windowList.targetWindowIsTopmostOfApp = false }
+        reject { $0.windowList.targetWindowIsTopmostOfApp = nil }
+        reject { $0.accessibility?.windows = [] }
+        reject { $0.accessibility?.windows[0].document = UntrustedText("another file") }
+        reject { $0.accessibility?.focusedWindow?.isMinimized = true }
+        reject { $0.accessibility?.focusedElement?.isEnabled = nil }
+        reject { $0.accessibility?.focusedElement?.topLevelRole = nil }
+        reject { $0.accessibility?.focusedElement?.selectedRangeLocation = -1 }
+        reject { $0.accessibility?.focusedElement?.selectedRangeLength = Int.max }
+    }
+
     @Test func aDifferentFocusedWindowIsNotTheTarget() {
         var reading = Fixture.reading()
         let other = Fixture.window(frame: Fixture.otherFrame, title: "Launch — Press", document: "file:///press.rtf")
@@ -303,7 +324,8 @@ enum RandomReading {
         let inPlace = ax.windows.filter { $0.frame == Fixture.frame }.count
         let identity = window.document ?? window.title
         let sameDocument = ax.windows.filter { ($0.document ?? $0.title) == identity }.count
-        return window.frame == Fixture.frame && inPlace <= 1
+        return list.targetWindowOnScreen == true && list.targetWindowIsTopmostOfApp == true
+            && window.frame == Fixture.frame && inPlace == 1
             && window.role == "AXWindow" && window.hasSheet == false
             && (window.isModal == false || (window.isModal == nil && window.subrole == "AXStandardWindow"))
             && window.subrole != "AXDialog"

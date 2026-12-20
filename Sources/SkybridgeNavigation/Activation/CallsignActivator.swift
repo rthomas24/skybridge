@@ -67,7 +67,7 @@ final class CallsignActivator: WindowActivating {
             guard appInFront else { continue }
             if accessibility {
                 if windowHasFocus(binding: binding, list: list) { return .activated }
-            } else if list.targetWindowIsTopmostOfApp == true, list.targetWindowOnScreen != false {
+            } else if list.targetWindowIsTopmostOfApp == true, list.targetWindowOnScreen == true {
                 return .activated
             }
         }
@@ -86,10 +86,9 @@ final class CallsignActivator: WindowActivating {
     }
 
     private func windowHasFocus(binding: WindowBinding, list: WindowListReading) -> Bool {
-        guard let reading = environment.accessibility.read(pid: binding.processID),
-              let target = list.targetWindowFrame
+        guard privacy().usesAccessibilityForFocusEvidence,
+              let reading = environment.accessibility.read(pid: binding.processID)
         else { return false }
-        return FocusEvidenceDecider.framesMatch(reading.focusedWindow?.frame, target)
-            && reading.windows.filter { FocusEvidenceDecider.framesMatch($0.frame, target) }.count <= 1
+        return FocusEvidenceDecider.windowShortfall(list, reading) == nil
     }
 }

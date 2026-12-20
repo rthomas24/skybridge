@@ -431,6 +431,26 @@ import Testing
 
     // MARK: Expiry and the periodic re-check
 
+    @Test func periodicCheckDetectsSilentSelectionAndFieldChanges() async {
+        let moved = await activeRig()
+        moved.desktop.accessibility?.focusedElement?.selectedRangeLocation = 42
+        moved.desktop.advance(3)
+        await moved.controller.tick()
+        guard case .needsRecheck(_, let selection) = moved.store.status else {
+            Issue.record("identical text at a new range must invalidate focus"); return
+        }
+        #expect(selection.reason == .selectionChanged)
+
+        let switched = await activeRig()
+        switched.desktop.accessibility?.focusedElement?.label = UntrustedText("Footer")
+        switched.desktop.advance(3)
+        await switched.controller.tick()
+        guard case .needsRecheck(_, let field) = switched.store.status else {
+            Issue.record("a different field must invalidate focus"); return
+        }
+        #expect(field.reason == .focusChanged)
+    }
+
     @Test func evidenceIsRecheckedBeforeItAgesOutAndExpiresIfItCannotBe() async {
         let rig = await activeRig()
         guard case .activeEditTarget(_, let first) = rig.store.status else { return }

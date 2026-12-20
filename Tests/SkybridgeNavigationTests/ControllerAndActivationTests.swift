@@ -328,6 +328,18 @@ import Testing
         #expect(await go(wrong) == .requestedUnconfirmed)
     }
 
+    @Test func frameAloneCannotConfirmActivation() async {
+        let other = Rig(accessibility: true)
+        other.desktop.accessibility?.focusedApplicationPID = Fixture.otherPID
+        #expect(await go(other) == .requestedUnconfirmed)
+        let stale = Rig(accessibility: true)
+        stale.desktop.accessibility?.windows = []
+        #expect(await go(stale) == .requestedUnconfirmed)
+        let behind = Rig(accessibility: true)
+        behind.desktop.activationBehaviour = .appOnlyNotWindow
+        #expect(await go(behind) == .requestedUnconfirmed)
+    }
+
     @Test func unavailableUnboundAndExcludedSourcesAreNotActivated() async {
         let rig = Rig()
         rig.desktop.windowExists = false

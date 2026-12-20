@@ -151,7 +151,7 @@ enum FocusEvidenceDecider {
         guard let ax = reading.accessibility else {
             // The window list can say the window exists and is in front. Nothing more.
             facts.insert(.window)
-            if list.targetWindowIsTopmostOfApp == true, list.targetWindowOnScreen != false {
+            if list.targetWindowIsTopmostOfApp == true, list.targetWindowOnScreen == true {
                 facts.insert(.windowFrontmost)
             }
             switch reading.accessibilityState {
@@ -161,20 +161,10 @@ enum FocusEvidenceDecider {
             }
         }
 
-        // The two sources must agree about which app has focus.
-        guard ax.focusedApplicationPID == list.targetPID else { return result(.otherAppInFront) }
-
-        guard let focusedWindow = ax.focusedWindow else { return result(.windowNotFocused) }
-        if isModal(focusedWindow) { return result(.modalPresent) }
-        guard let targetFrame = list.targetWindowFrame,
-              framesMatch(focusedWindow.frame, targetFrame)
+        if let issue = windowShortfall(list, ax) { return result(issue) }
+        guard let focusedWindow = ax.focusedWindow, let targetFrame = list.targetWindowFrame
         else { return result(.windowNotFocused) }
-        // More than one window in the bound window's exact place (tabs, stacked copies):
-        // nothing public says which one the binding means.
-        let sameFrame = ax.windows.filter { framesMatch($0.frame, targetFrame) }
-        guard sameFrame.count <= 1 else { return result(.windowAmbiguous) }
-        facts.insert(.window)
-        if list.targetWindowOnScreen != false { facts.insert(.windowFrontmost) }
+        facts.formUnion([.window, .windowFrontmost])
 
         guard let documentIdentity = self.identity(of: focusedWindow) else {
             return result(.documentUnreadable)
@@ -191,24 +181,40 @@ enum FocusEvidenceDecider {
         guard let element = ax.focusedElement else { return result(.noFocusedControl) }
         // Checked before anything else about the control, and nothing of it is kept.
         if element.isSecure { return result(.secureField) }
-        guard element.topLevelRole != AXNames.sheetRole,
+        guard element.topLevelRole == AXNames.windowRole,
               framesMatch(element.windowFrame, targetFrame)
         else { return result(.controlInOtherWindow) }
         if element.subrole == AXNames.searchFieldSubrole { return result(.searchField) }
         guard let role = element.role, AXNames.editableRoles.contains(role),
-              element.isEnabled != false, element.isValueSettable == true
+              element.isEnabled == true, element.isValueSettable == true
         else { return result(.controlNotEditable) }
         facts.insert(.editableControl)
         observed.field = nonEmpty(element.label)
 
-        guard let length = element.selectedRangeLength, element.selectedRangeLocation != nil,
-              length >= 0
+        guard let length = element.selectedRangeLength, let location = element.selectedRangeLocation,
+              location >= 0, length >= 0, length <= Int.max - location
         else { return result(.selectionUnreadable) }
         facts.insert(.selection)
+        observed.selectionLocation = location
         observed.selectionLength = length
         observed.selection = length > 0 ? nonEmpty(element.selectedText) : nil
 
         return result(nil)
+    }
+
+    /// Activation and edit checks require the same independent window observations.
+    /// AX can still describe a previously focused window while the app is switching.
+    static func windowShortfall(_ list: WindowListReading, _ ax: AccessibilityReading) -> FocusShortfall? {
+        guard ax.focusedApplicationPID == list.targetPID else { return .otherAppInFront }
+        guard let window = ax.focusedWindow else { return .windowNotFocused }
+        if isModal(window) { return .modalPresent }
+        guard list.targetWindowOnScreen == true, list.targetWindowIsTopmostOfApp == true,
+              window.role == AXNames.windowRole, window.isMinimized != true,
+              framesMatch(window.frame, list.targetWindowFrame)
+        else { return .windowNotFocused }
+        let matches = ax.windows.filter { framesMatch($0.frame, list.targetWindowFrame) }
+        guard matches.count == 1, matches.first == window else { return .windowAmbiguous }
+        return nil
     }
 
     static func framesMatch(_ a: CGRect?, _ b: CGRect?) -> Bool {
