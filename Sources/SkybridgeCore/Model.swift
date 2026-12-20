@@ -86,6 +86,8 @@ public struct Source: Identifiable, Codable, Hashable, Sendable {
     public var bundleID: String?
     /// The window's own title. Untrusted: the document or web page controls it.
     public var windowTitle: UntrustedText?
+    public var savedTitleKey: Data?
+    public var titleKey: Data? { windowTitle?.comparisonKey ?? savedTitleKey }
     public var availability: SourceAvailability
     public var pixelConsent: PixelConsent
     public var mapSlot: MapSlot?
@@ -113,7 +115,7 @@ public struct Source: Identifiable, Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, callsign, alias, kind, appName, bundleID, windowTitle, availability,
+        case id, callsign, alias, kind, appName, bundleID, windowTitle, savedTitleKey, availability,
              pixelConsent, mapSlot
     }
 }

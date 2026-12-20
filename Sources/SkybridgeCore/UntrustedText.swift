@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Text that came from inside a source: a window title, page content, OCR output,
@@ -13,6 +14,12 @@ public struct UntrustedText: Hashable, Codable, Sendable {
 
     public init(_ raw: String) {
         self.storage = raw
+    }
+
+    /// A comparison key for reconnecting windows without saving document titles.
+    /// This is pseudonymous, not encryption. Never use it to grant capture.
+    public var comparisonKey: Data? {
+        isEmpty ? nil : Data(SHA256.hash(data: Data(storage.precomposedStringWithCanonicalMapping.utf8)))
     }
 
     public var isEmpty: Bool {

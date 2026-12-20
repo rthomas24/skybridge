@@ -135,6 +135,32 @@ final class SpyServices: CaptureControlling, EphemeralImageHolding, WindowActiva
         #expect(again.callsign != plan.callsign)
     }
 
+    @Test func sessionSecretsDoNotSurviveRelaunch() throws {
+        let (store, _) = makeStore()
+        let source = store.addSource(from: window(1, app: "Editor", bundle: "dev.editor", title: "Private title"))
+        store.setPixelConsent(.pixelsAllowed, for: source.id)
+        store.addExcerpt(Excerpt(sourceID: source.id, locator: SourceLocator(region: .full),
+                                 capturedAt: Date(), text: UntrustedText("Private text")))
+        let data = try JSONEncoder().encode(store.snapshot())
+        #expect(!String(decoding: data, as: UTF8.self).contains("Private"))
+        let restored = WorkspaceStore()
+        restored.restore(try JSONDecoder().decode(WorkspaceSnapshot.self, from: data))
+        #expect(restored.sources.first?.titleKey == source.windowTitle?.comparisonKey)
+        #expect(restored.sources.first?.pixelConsent == .aliasOnly)
+        #expect(restored.excerpts.first?.text == nil)
+        #expect(store.sources.first?.pixelConsent == .pixelsAllowed)
+    }
+
+    @Test func viewCommandsCannotUndoHide() async {
+        let (store, _) = makeStore()
+        let source = store.addSource(from: window(1, app: "Editor", bundle: "dev.editor"))
+        await store.perform(.hideSources, origin: .commandField)
+        for command in [Command.compare([source.callsign]), .enlarge(source.callsign)] {
+            await store.perform(command, origin: .commandField)
+            #expect(store.sourcesHidden)
+        }
+    }
+
     @Test func savedFileHoldsNoImageryOrLiveHandles() throws {
         let (store, _) = makeStore()
         store.addSource(from: window(9, app: "Safari", bundle: "com.apple.Safari"))

@@ -124,9 +124,9 @@ public struct WindowReconciler: Sendable {
             }
             let rivals = unbound.filter { $0.bundleID == bundleID }
             var match: DiscoveredWindow?
-            if let title = source.windowTitle, !title.isEmpty {
-                let sameTitle = candidates.filter { $0.title == title }
-                let rivalsWithTitle = rivals.filter { $0.windowTitle == title }
+            if let title = source.titleKey {
+                let sameTitle = candidates.filter { $0.title?.comparisonKey == title }
+                let rivalsWithTitle = rivals.filter { $0.titleKey == title }
                 if sameTitle.count == 1, rivalsWithTitle.count == 1 {
                     match = sameTitle[0]
                 } else if candidates.count == 1, rivals.count == 1, candidates[0].title == nil {

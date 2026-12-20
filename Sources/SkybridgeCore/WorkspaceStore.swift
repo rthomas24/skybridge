@@ -297,7 +297,6 @@ public final class WorkspaceStore {
             }
             comparedSourceIDs = found
             enlargedSourceID = nil
-            sourcesHidden = false
             show(.compare)
             if missing.isEmpty { return .done("Comparing \(found.count)") }
             return .needsAttention("Comparing \(found.count); not found: "
@@ -309,7 +308,6 @@ public final class WorkspaceStore {
             }
             if !comparedSourceIDs.contains(source.id) { comparedSourceIDs.append(source.id) }
             enlargedSourceID = source.id
-            sourcesHidden = false
             show(.compare)
             return .done("Enlarged \(callsign)")
 
@@ -362,7 +360,18 @@ public final class WorkspaceStore {
 
     public func snapshot() -> WorkspaceSnapshot {
         WorkspaceSnapshot(
-            tasks: tasks, sources: sources, excerpts: excerpts, callsigns: callsigns,
+            tasks: tasks, sources: sources.map { source in
+                var saved = source
+                saved.savedTitleKey = privacy.isExcluded(source) ? nil : source.titleKey
+                saved.windowTitle = nil
+                saved.binding = nil
+                saved.pixelConsent = .aliasOnly
+                return saved
+            }, excerpts: excerpts.map { excerpt in
+                var saved = excerpt
+                saved.text = nil
+                return saved
+            }, callsigns: callsigns,
             privacy: privacy, currentTaskID: currentTaskID)
     }
 
@@ -372,6 +381,10 @@ public final class WorkspaceStore {
         tasks = snapshot.tasks
         sources = snapshot.sources.map { saved in
             var source = saved
+            // Older files included raw titles and previous session consent.
+            source.savedTitleKey = snapshot.privacy.isExcluded(saved) ? nil : saved.titleKey
+            source.windowTitle = nil
+            source.pixelConsent = .aliasOnly
             source.binding = nil
             switch source.availability {
             case .available, .notOnScreen, .paused:
@@ -383,7 +396,7 @@ public final class WorkspaceStore {
             }
             return source
         }
-        excerpts = snapshot.excerpts
+        excerpts = snapshot.excerpts.map { var item = $0; item.text = nil; return item }
         // Keep every callsign ever issued, and make sure the ones in use are reserved
         // even if the saved allocator was damaged.
         var allocator = snapshot.callsigns

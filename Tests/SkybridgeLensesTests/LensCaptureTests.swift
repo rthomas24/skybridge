@@ -422,9 +422,10 @@ import Testing
         #expect(relaunched.store.excerpts.first?.freshness == .stale(since: now))
         #expect(LensPictureState.evaluate(
             source: relaunched.store.source(source.id), hasImage: false, sourcesHidden: false,
-            policy: relaunched.store.privacy) == .cleared)
+            policy: relaunched.store.privacy) == .pixelsNotAllowed)
 
         // Reconnected: the frame size at capture is unknown, so the old label is not prefilled.
+        relaunched.store.setPixelConsent(.pixelsAllowed, for: source.id)
         relaunched.store.updateSource(source.id) { $0.availability = .available }
         #expect(await relaunched.service.recapture(excerpt.id) == .needsRegionSelection)
         let selection = try #require(relaunched.service.selection)
