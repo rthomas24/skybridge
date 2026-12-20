@@ -32,7 +32,40 @@ final class DesktopSession {
         show()
     }
 
+    @ObservationIgnored private var pickerReturn: Task<Void, Never>?
+
+    func returnFromPicker(_ source: WindowBinding?) {
+        show()
+        guard let source, let window, let id = CGWindowID(exactly: window.windowNumber) else { return }
+        let check = PickerReturn(source: source, gridID: id,
+                                 skybridgePID: ProcessInfo.processInfo.processIdentifier)
+        // Activation is cooperative. Order our normal-level window independently,
+        // then catch a late raise by the picker without pinning the grid on top.
+        window.orderFrontRegardless()
+        pickerReturn = Task { @MainActor [weak self, weak window] in
+            for delay in [50, 100, 150, 250, 350] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard !Task.isCancelled, let self, let window, self.window === window,
+                      self.presenting, self.stackView == nil, window.isVisible,
+                      !NSApp.isHidden, NSApp.modalWindow == nil, window.attachedSheet == nil else { return }
+                let action = check.check(window)
+                if ProcessInfo.processInfo.environment["SKYBRIDGE_PICKER_QA"] == "1" {
+                    print("Picker return", delay, action, "key", window.isKeyWindow)
+                }
+                switch action {
+                case .stop: return
+                case .wait: continue
+                case .raise:
+                    if !NSApp.isActive { NSApp.activate() }
+                    window.makeKeyAndOrderFront(nil)
+                    window.orderFrontRegardless()
+                }
+            }
+        }
+    }
+
     func show() {
+        pickerReturn?.cancel()
         stackView = nil
         window?.level = .normal
         window?.isMovableByWindowBackground = false
@@ -49,6 +82,8 @@ final class DesktopSession {
     }
 
     func leave() {
+        pickerReturn?.cancel()
+        pickerReturn = nil
         if let original { NSApp.presentationOptions = original }
         original = nil
     }

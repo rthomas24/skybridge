@@ -1,0 +1,35 @@
+import AppKit
+import SkybridgeCore
+
+/// The sharing callback delivers a filter, not a guarantee that macOS has
+/// finished ordering the selected window. Observe only the two window IDs.
+struct PickerReturn {
+    enum Action { case wait, raise, stop }
+    let source: WindowBinding
+    let gridID: CGWindowID
+    let skybridgePID: pid_t
+
+    func action(frontPID: pid_t?, ordered: [WindowBinding], gridIsKey: Bool) -> Action {
+        guard frontPID == skybridgePID || frontPID == source.processID else { return .stop }
+        guard let grid = ordered.firstIndex(where: {
+            $0.windowID == gridID && $0.processID == skybridgePID
+        }), let picked = ordered.firstIndex(where: {
+            $0.windowID == source.windowID && $0.processID == source.processID
+        }) else { return .wait }
+        if picked < grid || frontPID == source.processID || !gridIsKey { return .raise }
+        return .wait
+    }
+
+    @MainActor func check(_ window: NSWindow) -> Action {
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                              kCGNullWindowID) as? [[String: Any]] ?? []
+        let ordered = rows.compactMap { row -> WindowBinding? in
+            guard let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  number == gridID || number == source.windowID,
+                  let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { return nil }
+            return WindowBinding(processID: pid, windowID: number)
+        }
+        return action(frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                      ordered: ordered, gridIsKey: window.isKeyWindow)
+    }
+}

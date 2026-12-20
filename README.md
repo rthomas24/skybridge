@@ -28,7 +28,10 @@ signing identity and falls back to ad hoc signing. It does not notarize the buil
 - **Stack** opens the first window and keeps the group in a floating switcher.
   Click a row to switch sources. **Back to grid** returns to the comparison.
 - **Workspaces** saves ordered groups for recall. Only the name, count and group
-  identifier persist. Relink after restart. Other previews can remain live while
+  identifier persist. After restart, select the windows in order, open the saved
+  group in Workspaces, review the numbered list and choose **Relink**. Enable
+  **Show titles** to distinguish documents from the same app before sharing.
+  Other previews can remain live while
   viewing a subset. Use All previews to see them or Stop capture to end all.
 - **Arrange windows** immediately places two to six eligible windows with
   Accessibility access. Equal layouts preserve size when the group fits. The floating Restore windows

@@ -367,7 +367,6 @@ struct RootView: View {
             bar.close()
             picking = false
             guard !NSApp.isHidden && !Task.isCancelled else { return }
-            session.show()
             if let added, !map.capture.isStopped {
                 map.showSources()
                 shelf = false
@@ -378,13 +377,13 @@ struct RootView: View {
                     order = ids.filter { $0 != added.description } + [added.description]
                 }
             }
+            session.returnFromPicker(added.flatMap { store.source($0)?.binding })
         }
     }
 
     private var pickButton: some View {
         Button {
-            if session.stackView != nil { stacked = false; session.show() }
-        else if picking { map.cancelPicking() } else { pick() }
+            if picking { map.cancelPicking() } else { pick() }
         } label: {
             Label(picking ? "Cancel picker" : "Add a window", systemImage: picking ? "xmark" : "plus")
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(.black)
