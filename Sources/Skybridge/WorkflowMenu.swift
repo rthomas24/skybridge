@@ -78,12 +78,15 @@ import SwiftUI
 struct WorkflowMenu: View {
     let store: WorkspaceStore
     let windows: [Source]
+    let choose: () -> Void
     let recall: ([Source]) -> Void
     @State private var library = WorkflowLibrary.shared
-    @State private var editing = false
-    @State private var name = ""
-    @State private var issue: String?
-    @State private var pending: [Source] = []
+    private struct Edit: Identifiable {
+        let id = UUID()
+        let title: String
+        let windows: [Source]
+    }
+    @State private var editing: Edit?
 
     var body: some View {
         Menu {
@@ -118,58 +121,74 @@ struct WorkflowMenu: View {
             Label("Workspaces", systemImage: "square.stack.3d.up")
         }
         .fixedSize()
-        .sheet(isPresented: $editing, onDismiss: { pending = [] }) {
-            VStack(alignment: .leading, spacing: 16) {
-                let existing = library.matching(trimmed)
-                let action = library.action(for: existing, in: store)
-                Text("\(action) workspace").font(.title2.bold())
-                TextField("Workspace name", text: $name)
-                    .textFieldStyle(.roundedBorder).onChange(of: name) { issue = nil }
-                if let existing {
-                    Text("\(existing.name) · \(existing.count) saved · \(library.resolve(existing, in: store).count) available")
-                }
-                if pending.isEmpty {
-                    Text("Select the windows you want, then reopen this workspace to link them.")
-                } else {
-                    Text("Use the current group of \(pending.count) windows.")
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(pending.enumerated()), id: \.element.id) { index, source in
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
-                                        .frame(width: 22, alignment: .trailing)
-                                    Text(verbatim: WorkflowLibrary.label(source, in: store))
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(height: min(180, CGFloat(pending.count) * 42))
-                    .scrollBounceBehavior(.basedOnSize)
-                }
-                Text("The name and count stay on this Mac. Relink windows after restarting. Sharing still requires permission.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if let issue { Text(issue).foregroundStyle(.orange) }
-                HStack {
-                    Spacer()
-                    Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
-                    Button(action) {
-                        if library.save(trimmed, windows: pending, in: store) {
-                            editing = false
-                        } else { issue = "A window changed. Select the group again." }
-                    }.disabled(pending.isEmpty || trimmed.isEmpty || trimmed.count > 60)
-                }
-            }
-            .frame(width: 390).padding(24)
+        .sheet(item: $editing) { edit in
+            WorkspaceForm(store: store, library: library, pending: edit.windows,
+                          name: edit.title, choose: choose)
         }
     }
 
-    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-
     private func edit(_ title: String) {
-        pending = windows
-        name = title
-        issue = nil
-        editing = true
+        editing = Edit(title: title, windows: windows)
     }
+}
+
+private struct WorkspaceForm: View {
+    let store: WorkspaceStore
+    let library: WorkflowLibrary
+    let pending: [Source]
+    @State var name: String
+    let choose: () -> Void
+    @State private var issue: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            let existing = library.matching(trimmed)
+            let action = library.action(for: existing, in: store)
+            Text("\(action) workspace").font(.title2.bold())
+            TextField("Workspace name", text: $name)
+                .textFieldStyle(.roundedBorder).onChange(of: name) { issue = nil }
+            if let existing {
+                Text("\(existing.name) · \(existing.count) saved · \(library.resolve(existing, in: store).count) available")
+            }
+            if pending.isEmpty {
+                Text("Select the windows you want, then reopen this workspace to link them.")
+            } else {
+                Text("Use the current group of \(pending.count) windows.")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(pending.enumerated()), id: \.element.id) { index, source in
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
+                                    .frame(width: 22, alignment: .trailing)
+                                Text(verbatim: WorkflowLibrary.label(source, in: store))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: min(180, CGFloat(pending.count) * 42))
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            Text("The name and count stay on this Mac. Relink windows after restarting. Sharing still requires permission.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let issue { Text(issue).foregroundStyle(.orange) }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                if pending.isEmpty {
+                    Button("Choose windows") { dismiss(); choose() }
+                } else {
+                    Button(action) {
+                        if library.save(trimmed, windows: pending, in: store) {
+                            dismiss()
+                        } else { issue = "A window changed. Select the group again." }
+                    }.disabled(trimmed.isEmpty || trimmed.count > 60)
+                }
+            }
+        }
+        .frame(width: 390).padding(24)
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 }

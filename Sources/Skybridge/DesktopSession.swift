@@ -34,6 +34,24 @@ final class DesktopSession {
 
     @ObservationIgnored private var pickerReturn: Task<Void, Never>?
 
+    @ObservationIgnored private var awaitingPickerFocus = false
+
+    func finishPickerActivation() {
+        guard awaitingPickerFocus, presenting, NSApp.isActive, let window,
+              let screen = window.screen, !NSApp.isHidden else { return }
+        awaitingPickerFocus = false
+        window.setFrame(screen.frame, display: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func protectPickerToolbar(_ window: NSWindow) {
+        guard !NSApp.isActive, let screen = window.screen else { return }
+        awaitingPickerFocus = true
+        if window.frame != screen.visibleFrame {
+            window.setFrame(screen.visibleFrame, display: true)
+        }
+    }
+
     func returnFromPicker(_ source: WindowBinding?) {
         show()
         guard let source, let window, let id = CGWindowID(exactly: window.windowNumber) else { return }
@@ -41,20 +59,29 @@ final class DesktopSession {
                                  skybridgePID: ProcessInfo.processInfo.processIdentifier)
         // Activation is cooperative. Order our normal-level window independently,
         // then catch a late raise by the picker without pinning the grid on top.
+        // Until Skybridge owns the menu bar, its presentation options may
+        // have no effect. Keep the toolbar clear of the Dock in the meantime.
+        protectPickerToolbar(window)
         window.orderFrontRegardless()
         pickerReturn = Task { @MainActor [weak self, weak window] in
-            for delay in [50, 100, 150, 250, 350] {
+            let start = ContinuousClock.now
+            let tracing = ProcessInfo.processInfo.environment["SKYBRIDGE_PICKER_QA"] == "1"
+            for delay in [50, 100, 150, 250, 350, 300] {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
                 guard !Task.isCancelled, let self, let window, self.window === window,
                       self.presenting, self.stackView == nil, window.isVisible,
                       !NSApp.isHidden, NSApp.modalWindow == nil, window.attachedSheet == nil else { return }
-                let action = check.check(window)
-                if ProcessInfo.processInfo.environment["SKYBRIDGE_PICKER_QA"] == "1" {
-                    print("Picker return", delay, action, "key", window.isKeyWindow)
+                let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                let action = check.check(window, frontPID: pid)
+                if tracing {
+                    let front = pid == check.skybridgePID ? "grid" : pid == source.processID ? "source" : pid == nil ? "none" : "other"
+                    print("Picker return", start.duration(to: .now), action, front,
+                          "active", NSApp.isActive, "key", window.isKeyWindow)
                 }
+                self.protectPickerToolbar(window)
                 switch action {
-                case .stop: return
-                case .wait: continue
+                case .yieldFocus, .wait: continue
+                case .ready: self.finishPickerActivation()
                 case .raise:
                     if !NSApp.isActive { NSApp.activate() }
                     window.makeKeyAndOrderFront(nil)
@@ -65,6 +92,7 @@ final class DesktopSession {
     }
 
     func show() {
+        awaitingPickerFocus = false
         pickerReturn?.cancel()
         stackView = nil
         window?.level = .normal
@@ -82,6 +110,7 @@ final class DesktopSession {
     }
 
     func leave() {
+        awaitingPickerFocus = false
         pickerReturn?.cancel()
         pickerReturn = nil
         if let original { NSApp.presentationOptions = original }

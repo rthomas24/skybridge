@@ -90,6 +90,7 @@ struct RootView: View {
         .onExitCommand { escape() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             access = DesktopAccess.check()
+            session.finishPickerActivation()
             if session.presenting { stacked = false }
         }
         .onChange(of: store.sourcesHidden) {
@@ -215,7 +216,7 @@ struct RootView: View {
             Image(systemName: "square.grid.2x2.fill").font(.title2).foregroundStyle(accent)
             Text("Skybridge").font(.system(size: 19, weight: .semibold))
             if !session.demo {
-                WorkflowMenu(store: store, windows: browsing ? selected : ordered) { windows in
+                WorkflowMenu(store: store, windows: browsing ? selected : ordered, choose: { shelf = true }) { windows in
                     session.expanded = nil
                     focus = false
                     selection = WindowGroupSelection()
