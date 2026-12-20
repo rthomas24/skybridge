@@ -1,5 +1,6 @@
 import AppKit
 import SkybridgeCore
+import SkybridgeMap
 import SwiftUI
 
 /// Freeze window identities at selection time. A new window in the same app never joins.
@@ -7,12 +8,18 @@ struct WindowGroupSelection {
     private var entries: [(SourceID, WindowBinding)] = []
     var bindings: [WindowBinding] { entries.map { $0.1 } }
 
+    func contains(_ source: Source) -> Bool {
+        entries.contains { $0.0 == source.id && $0.1 == source.binding }
+    }
+
     mutating func toggle(_ windows: [Source]) {
-        if windows.contains(where: { window in entries.contains { $0.0 == window.id } }) {
+        if windows.allSatisfy(contains) {
             entries.removeAll { entry in windows.contains { $0.id == entry.0 } }
         } else {
             for window in windows {
-                if let binding = window.binding { entries.append((window.id, binding)) }
+                guard !contains(window), let binding = window.binding else { continue }
+                entries.removeAll { $0.0 == window.id }
+                entries.append((window.id, binding))
             }
         }
     }
@@ -31,6 +38,8 @@ struct OutlineMap {
     var desktop: CGRect
     var frames: [WindowBinding: CGRect] = [:]
 
+    var frontWindows: Set<WindowBinding> = []
+
     @MainActor static func read(_ sources: [Source]) -> Self {
         guard let main = NSScreen.screens.first else { return Self(desktop: .zero) }
         let screen = NSScreen.screens.reduce(CGRect.null) { union, display in
@@ -41,6 +50,7 @@ struct OutlineMap {
         var result = Self(desktop: screen)
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                kCGNullWindowID) as? [[String: Any]] ?? []
+        var seen = Set<Int32>()
         for row in list {
             guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
@@ -51,6 +61,7 @@ struct OutlineMap {
                   let rect = CGRect(dictionaryRepresentation: raw as CFDictionary)
             else { continue }
             result.frames[binding] = rect
+            if seen.insert(pid).inserted { result.frontWindows.insert(binding) }
         }
         return result
     }
@@ -64,105 +75,188 @@ struct OutlineMap {
     }
 }
 
+enum WindowLabel {
+    static func name(for source: Source, among sources: [Source], policy: PrivacyPolicy, hidden: Bool) -> String {
+        guard !policy.isExcluded(source) else { return "Private window" }
+        let base = policy.displayName(for: source)
+        let siblings = sources.filter {
+            $0.binding != nil && $0.availability == .available &&
+            $0.appName == source.appName && !policy.isExcluded($0)
+        }
+        let number = siblings.firstIndex { $0.id == source.id }
+        let suffix = siblings.count > 1 ? number.map { " · Window \($0 + 1)" } ?? "" : ""
+        if !hidden, policy.mayShowPixels(of: source), policy.mayShowWindowTitle(of: source),
+           let title = source.windowTitle?.displayText(maxLength: 64), !title.isEmpty {
+            return "\(base)\(suffix) — “\(title)”"
+        }
+        return base + suffix
+    }
+}
+
 struct AppShelf: View {
     let apps: [NSRunningApplication]
     let sources: [Source]
     @Binding var selection: WindowGroupSelection
+    let store: WorkspaceStore
+    let map: MapModel
+    let open: (Source) -> Void
     @State private var outlines = OutlineMap(desktop: .zero)
 
-    var body: some View {
-        VStack(spacing: 16) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Your desktop").font(.system(size: 29, weight: .semibold))
-                Spacer()
-                Text("Select circles to preview or arrange windows together")
-                    .font(.system(size: 16, weight: .medium)).foregroundStyle(.secondary)
+    private var windows: [Source] {
+        apps.flatMap { app in
+            sources.filter {
+                $0.binding?.processID == app.processIdentifier && $0.availability == .available &&
+                    !store.privacy.isExcluded($0)
             }
-            GeometryReader { geo in
-                let width = geo.size.width
-                let columns = min(max(1, Int(width / 260)), max(2, Int(ceil(sqrt(Double(apps.count))))))
-                let rows = max(1, (apps.count + columns - 1) / columns)
-                let height = min(330, max(155, (geo.size.height + 14) / CGFloat(rows) - 14))
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: columns),
-                              spacing: 14) {
-                        ForEach(Array(apps.enumerated()), id: \.element.processIdentifier) { i, app in
-                            let windows = sources.filter {
-                                $0.binding?.processID == app.processIdentifier && $0.availability == .available
+        }
+    }
+
+    var body: some View {
+        let items = windows
+        VStack(spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                Text("Windows").font(.system(size: 28, weight: .semibold))
+                Text("\(items.count) on screen").font(.title3).foregroundStyle(.secondary)
+                Spacer()
+                Text("Click a window to open its app. Check individual windows to group them.")
+                    .font(.body).foregroundStyle(.secondary)
+            }
+            if items.isEmpty {
+                ContentUnavailableView("No available windows", systemImage: "macwindow",
+                    description: Text("Bring a window to this desktop or choose one with the system picker."))
+            } else {
+                GeometryReader { geometry in
+                    let width = geometry.size.width
+                    let maxColumns = max(1, Int(width / 270))
+                    let ideal = Int(ceil(sqrt(Double(items.count) * Double(width / max(geometry.size.height, 1)) / 1.65)))
+                    let columns = min(items.count, maxColumns, max(1, ideal))
+                    let rows = (items.count + columns - 1) / columns
+                    let height = min(380, max(178, (geometry.size.height - 18) / CGFloat(rows) - 16))
+                    ScrollView {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: columns),
+                                  spacing: 16) {
+                            ForEach(items) { source in
+                                let app = apps.first { $0.processIdentifier == source.binding?.processID }
+                                WindowCard(source: source, icon: app?.icon,
+                                    name: WindowLabel.name(for: source, among: sources,
+                                                           policy: store.privacy, hidden: store.sourcesHidden),
+                                    detail: location(source), map: map,
+                                    isSelected: selection.contains(source),
+                                    select: { selection.toggle([source]) }, open: { open(source) })
+                                    .frame(height: height)
                             }
-                            tile(app, windows: windows, index: i).frame(height: height)
-                        }
+                        }.padding(.horizontal, 10).padding(.vertical, 12)
                     }
                 }
             }
         }
         .padding(.horizontal, 14)
-        .task(id: sources) {
+        .task(id: items.map(\.binding)) {
             while !Task.isCancelled {
-                outlines = OutlineMap.read(sources)
+                outlines = OutlineMap.read(items)
                 try? await Task.sleep(for: .seconds(2))
             }
         }
     }
 
-    private func tile(_ app: NSRunningApplication, windows: [Source], index: Int) -> some View {
-        let selected = windows.compactMap(\.binding).filter(selection.bindings.contains).count
-        let tint = [Color.mint, .orange, .cyan, .indigo, .pink, .yellow, .purple, .teal, .blue][index % 9]
-        return VStack(spacing: 0) {
-            HStack(spacing: 9) {
-                if let icon = app.icon {
-                    Image(nsImage: icon).resizable().interpolation(.high).frame(width: 32, height: 32)
-                }
-                Text(app.localizedName ?? "App").font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                Spacer()
-                Text(selected > 0 ? "\(selected) selected" :
-                    (windows.count == 1 ? "1 window" : "\(windows.count) windows"))
-                    .foregroundStyle(.secondary)
-                if !windows.isEmpty {
-                    Button { selection.toggle(windows) } label: {
-                        Image(systemName: selected > 0 ? "checkmark.circle.fill" : "circle")
-                            .font(.title2).foregroundStyle(selected > 0 ? Color.mint : .secondary)
-                            .frame(width: 32, height: 36)
-                    }.accessibilityLabel("Select windows of " + (app.localizedName ?? "app"))
-                }
-            }.padding(.horizontal, 14).frame(height: 50)
-            Button {
-                if app.isHidden { app.unhide() }
-                app.activate(options: [])
-            } label: {
+    private func location(_ source: Source) -> String {
+        guard let binding = source.binding, let frame = outlines.frames[binding] else {
+            return "Preview off"
+        }
+        let scaled = outlines.project(frame, into: outlines.desktop.size)
+        let position = scaled.midX / max(1, outlines.desktop.width)
+        let area = position < 0.36 ? "Left" : position > 0.64 ? "Right" : "Center"
+        let front = outlines.frontWindows.contains(binding) ? "Front of app" : area
+        return "\(front)  ·  \(Int(frame.width)) × \(Int(frame.height))"
+    }
+}
+
+private struct WindowCard: View {
+    let source: Source
+    let icon: NSImage?
+    let name: String
+    let detail: String
+    let map: MapModel
+    let isSelected: Bool
+    let select: () -> Void
+    let open: () -> Void
+    @State private var hover = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        let edge = RoundedRectangle(cornerRadius: 21, style: .continuous)
+        VStack(spacing: 0) {
+            Button(action: open) {
                 ZStack {
-                    LinearGradient(colors: [tint.opacity(0.12), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    if windows.isEmpty {
-                        Text("Open app").font(.title3).foregroundStyle(.secondary)
-                    } else {
-                        Canvas { [outlines] context, size in
-                            let desktop = outlines.project(outlines.desktop, into: size)
-                            guard !desktop.isEmpty else { return }
-                            context.stroke(Path(roundedRect: desktop, cornerRadius: 6),
-                                           with: .color(.white.opacity(0.32)), style: StrokeStyle(dash: [4,4]))
-                            for window in windows {
-                                guard let handle = window.binding, let frame = outlines.frames[handle] else { continue }
-                                let box = outlines.project(frame, into: size).intersection(desktop)
-                                guard !box.isEmpty else { continue }
-                                let path = Path(roundedRect: box, cornerRadius: 5)
-                                context.fill(path, with: .linearGradient(Gradient(colors: [tint.opacity(0.5), tint.opacity(0.12)]),
-                                                                         startPoint: box.origin, endPoint: CGPoint(x: box.maxX, y: box.maxY)))
-                                context.stroke(path, with: .color(tint), lineWidth: 1.5)
-                                if box.width > 44 && box.height > 25 {
-                                    context.draw(Text(window.callsign.rawValue).font(.system(size: 13, weight: .bold, design: .monospaced)),
-                                                 at: CGPoint(x: box.minX + 8, y: box.minY + 6), anchor: .topLeading)
+                    Color.black.opacity(0.19)
+                    if let frame = map.thumbnail(for: source) {
+                        TimelineView(.periodic(from: .now, by: 1)) { tick in
+                            let state = map.stateLine(for: source, now: tick.date)
+                            Image(decorative: frame.image, scale: 1).resizable().scaledToFit()
+                                .opacity(map.freshness(for: source, now: tick.date).isPaused ? 0.45 : 1)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .overlay(alignment: .bottomLeading) {
+                                    Text(state.text).font(.callout).padding(6)
+                                        .background(.black.opacity(0.84), in: Capsule()).padding(7)
                                 }
-                            }
-                        }.padding(14)
+                        }
+                    } else {
+                        iconView
                     }
                 }.contentShape(Rectangle())
             }
-            .help("Open " + (app.localizedName ?? "app"))
-            .accessibilityLabel("Open " + (app.localizedName ?? "app"))
+            .accessibilityLabel("Open \(name) in \(source.appName)")
+            .help("Open \(name) in its app")
+            HStack(spacing: 10) {
+                Button(action: open) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                        Text(map.thumbnail(for: source) != nil ? "Open in \(source.appName) ↗" : detail)
+                            .lineLimit(1).font(.callout).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                Button(action: select) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 25, weight: .medium))
+                        .foregroundStyle(isSelected ? Color.mint : .white.opacity(0.8))
+                        .frame(width: 42, height: 46).contentShape(Rectangle())
+                }
+                .accessibilityLabel((isSelected ? "Deselect " : "Select ") + name)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .help(isSelected ? "Remove this window from the group" : "Select only this window")
+            }.padding(.leading, 16).padding(.trailing, 5).frame(height: 60)
         }
-        .background(.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 17))
-        .clipShape(RoundedRectangle(cornerRadius: 17))
-        .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(selected > 0 ? Color.mint : .white.opacity(0.13),
-                                                                 lineWidth: selected > 0 ? 2 : 1))
+        .buttonStyle(.plain)
+        .clipShape(edge)
+        .background {
+            if #available(macOS 26.0, *) {
+                edge.fill(.clear).glassEffect(.regular, in: edge)
+            } else {
+                edge.fill(.ultraThinMaterial)
+            }
+        }
+        .overlay(edge.strokeBorder(isSelected ? .mint : .white.opacity(hover ? 0.46 : 0.13), lineWidth: isSelected ? 2 : 1))
+        .shadow(color: .black.opacity(hover ? 0.28 : 0.13), radius: hover ? 12 : 5, y: hover ? 7 : 3)
+        .scaleEffect(hover && !reduced ? 1.018 : 1)
+        .onHover { hover = $0 }
+        .animation(reduced ? nil : .snappy(duration: 0.22), value: hover)
+    }
+
+    private var iconView: some View {
+        GeometryReader { geo in
+            let size = min(115, geo.size.height * 0.63)
+            VStack(spacing: 4) {
+                if let icon {
+                    Image(nsImage: icon).resizable().interpolation(.high)
+                        .frame(width: size, height: size)
+                        .shadow(color: .black.opacity(0.34), radius: 8, y: 5)
+                        .rotation3DEffect(.degrees(hover && !reduced ? -12 : 0), axis: (x: 0, y: 1, z: 0))
+                } else {
+                    Image(systemName: "macwindow").font(.title)
+                }
+                Label(hover ? "Open app" : "Preview off", systemImage: hover ? "arrow.up.right" : "eye.slash")
+                    .font(.callout.weight(.medium)).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }
