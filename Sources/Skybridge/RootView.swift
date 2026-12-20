@@ -18,6 +18,12 @@ struct RootView: View {
                 panel?.orderFront(nil)
             }
             Divider()
+            if let warning = store.persistenceWarning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.body.bold()).padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.orange.opacity(0.15))
+            }
             StatusStripView(store: store)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Group {

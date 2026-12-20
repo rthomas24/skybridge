@@ -135,6 +135,23 @@ final class SpyServices: CaptureControlling, EphemeralImageHolding, WindowActiva
         #expect(again.callsign != plan.callsign)
     }
 
+    @Test func unreadableOrNewerWorkspaceSurvivesAutosaveAndQuit() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = WorkspaceStore()
+        store.services.persistence = JSONWorkspaceStore(fileURL: url)
+        try store.loadSaved()
+        let future = try JSONEncoder().encode(WorkspaceSnapshot(version: 999))
+        for bytes in [Data("truncated".utf8), future] {
+            try bytes.write(to: url)
+            #expect(throws: (any Error).self) { try store.loadSaved() }
+            store.addTask(name: "Temporary")
+            #expect(throws: (any Error).self) { try store.save() }
+            #expect(store.persistenceWarning != nil)
+            #expect(try Data(contentsOf: url) == bytes)
+        }
+    }
+
     @Test func sessionSecretsDoNotSurviveRelaunch() throws {
         let (store, _) = makeStore()
         let source = store.addSource(from: window(1, app: "Editor", bundle: "dev.editor", title: "Private title"))

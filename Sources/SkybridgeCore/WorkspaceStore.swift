@@ -59,6 +59,8 @@ public final class WorkspaceStore {
     /// The status strip. Nil means no target has been chosen. Written by the Navigation
     /// feature's status controller; everything else only reads it.
     public var status: StatusState?
+    public private(set) var persistenceWarning: String?
+    @ObservationIgnored private var protectsUnreadableFile = false
     public private(set) var lastFeedback: CommandFeedback?
 
     @ObservationIgnored public let services: WorkspaceServices
@@ -423,10 +425,30 @@ public final class WorkspaceStore {
     }
 
     public func save() throws {
-        try services.persistence?.save(snapshot())
+        guard !protectsUnreadableFile else { throw WorkspaceFileError.protectedOriginal }
+        do {
+            try services.persistence?.save(snapshot())
+            persistenceWarning = nil
+        } catch {
+            persistenceWarning = "Workspace changes could not be saved. Check disk space and file access."
+            throw error
+        }
     }
 
     public func loadSaved() throws {
-        if let snapshot = try services.persistence?.load() { restore(snapshot) }
+        do {
+            if let snapshot = try services.persistence?.load() {
+                guard snapshot.version == WorkspaceSnapshot.currentVersion else {
+                    throw WorkspaceFileError.unsupportedVersion
+                }
+                restore(snapshot)
+            }
+            protectsUnreadableFile = false
+            persistenceWarning = nil
+        } catch {
+            protectsUnreadableFile = true
+            persistenceWarning = "Saved workspace unreadable. This session is temporary. The original file is protected."
+            throw error
+        }
     }
 }

@@ -1,5 +1,10 @@
 import Foundation
 
+enum WorkspaceFileError: Error {
+    case unsupportedVersion
+    case protectedOriginal
+}
+
 /// Everything that is saved between launches: labels, callsigns, task membership, plan
 /// cards and excerpt metadata. No imagery, no live window handles, and no status state
 /// (focus evidence is never valid after a relaunch).
@@ -46,10 +51,15 @@ public struct JSONWorkspaceStore: WorkspacePersisting {
     }
 
     public func load() throws -> WorkspaceSnapshot? {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(WorkspaceSnapshot.self, from: Data(contentsOf: fileURL))
+        return try decoder.decode(WorkspaceSnapshot.self, from: data)
     }
 
     public func save(_ snapshot: WorkspaceSnapshot) throws {

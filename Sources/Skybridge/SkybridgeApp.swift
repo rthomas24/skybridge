@@ -54,7 +54,7 @@ enum Composition {
             try store.loadSaved()
         } catch {
             // A damaged file must not block launch; start empty and leave the file alone
-            // until the next successful save.
+            // for the entire session.
             NSLog("Skybridge: could not read saved workspace: \(error.localizedDescription)")
         }
         MapFeature.install(into: store)
