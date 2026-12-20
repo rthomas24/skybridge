@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Skybridge
 
@@ -29,5 +30,48 @@ import Testing
         for scope in DesktopAccess.Scope.allCases {
             #expect(scope.settingsURL.scheme == "x-apple.systempreferences")
         }
+    }
+}
+
+@MainActor @Suite struct DesktopAccessGuideTests {
+    @Test(arguments: DesktopAccess.Scope.allCases)
+    func explicitRequestOnlyPromptsForChosenScope(_ scope: DesktopAccess.Scope) {
+        var requests: [DesktopAccess.Scope] = []
+        var routes: [URL] = []
+        let guide = DesktopAccessGuide(check: { DesktopAccess() },
+            request: { requests.append($0) }, open: { routes.append($0); return true })
+        guide.refresh()
+        guide.refresh()
+        #expect(requests.isEmpty && routes.isEmpty)
+        guide.allow(scope)
+        guide.refresh()
+        guide.allow(scope)
+        #expect(requests == [scope])
+        #expect(!guide.access.allows(scope))
+        #expect(routes.isEmpty)
+        guide.settings(scope)
+        #expect(routes == [scope.settingsURL])
+        #expect(guide.manualRoute == nil)
+    }
+
+    @Test func asynchronousGrantIsObservedWithoutPromptingAgain() {
+        var current = DesktopAccess(screenRecording: true)
+        var requests: [DesktopAccess.Scope] = []
+        let guide = DesktopAccessGuide(check: { current }, request: { requests.append($0) },
+                                       open: { _ in false })
+        guide.allow(.screen)
+        #expect(requests.isEmpty)
+        guide.allow(.control)
+        #expect(!guide.ready)
+        guide.settings(.control)
+        #expect(guide.manualRoute == .control)
+        current.accessibility = true
+        guide.refresh()
+        #expect(guide.ready)
+        #expect(guide.manualRoute == nil)
+        current.screenRecording = false
+        guide.refresh()
+        #expect(!guide.ready)
+        #expect(requests == [.control])
     }
 }

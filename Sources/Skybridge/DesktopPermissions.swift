@@ -31,9 +31,9 @@ struct DesktopAccess: Equatable {
         var purpose: String {
             switch self {
             case .screen:
-                "Preview a group of windows at once. This gives Skybridge broad screen access, including covered windows."
+                "Preview multiple windows at once. This gives Skybridge access to your whole screen, including covered windows."
             case .control:
-                "Raise a specific window or move and resize a group. Some apps restrict which windows can be controlled."
+                "Let Skybridge bring a window forward or move and resize several windows together."
             }
         }
     }
@@ -47,78 +47,151 @@ struct DesktopAccess: Equatable {
     }
 }
 
-/// Hosted by the native popover, which supplies the system material and shadow.
+/// Keep request history across popover dismissals. macOS can dismiss the
+/// popover when a system prompt or System Settings comes to the front.
+@MainActor @Observable
+final class DesktopAccessGuide {
+    typealias Scope = DesktopAccess.Scope
+    static let shared = DesktopAccessGuide(
+        check: { DesktopAccess.check() },
+        request: { scope in
+            switch scope {
+            case .screen:
+                _ = CGRequestScreenCaptureAccess()
+            case .control:
+                let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+            }
+        },
+        open: { NSWorkspace.shared.open($0) }
+    )
+
+    private let check: () -> DesktopAccess
+    private let request: (Scope) -> Void
+    private let open: (URL) -> Bool
+    private(set) var access = DesktopAccess()
+    private(set) var requested: Set<Scope> = []
+    private(set) var manualRoute: Scope?
+
+    init(check: @escaping () -> DesktopAccess, request: @escaping (Scope) -> Void,
+         open: @escaping (URL) -> Bool) {
+        self.check = check
+        self.request = request
+        self.open = open
+    }
+
+    var ready: Bool { access.screenRecording && access.accessibility }
+
+    func refresh() {
+        let current = check()
+        if current != access { access = current }
+        if let scope = manualRoute, current.allows(scope) { manualRoute = nil }
+    }
+
+    /// Only an explicit click may prompt. The AX prompt completes asynchronously,
+    /// so trust comes exclusively from a new preflight, never the request result.
+    func allow(_ scope: Scope) {
+        refresh()
+        guard !access.allows(scope), requested.insert(scope).inserted else { return }
+        request(scope)
+        refresh()
+    }
+
+    func settings(_ scope: Scope) {
+        manualRoute = open(scope.settingsURL) ? nil : scope
+    }
+}
+
+@MainActor
 struct DesktopPermissions: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var access = DesktopAccess()
-    @State private var manualRoute: DesktopAccess.Scope?
+    private let guide = DesktopAccessGuide.shared
+    private let scopes: [DesktopAccess.Scope]
+
+    init(preferred: DesktopAccess.Scope = .screen) {
+        scopes = [preferred, preferred == .screen ? .control : .screen]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("Skybridge access", systemImage: "hand.raised")
-                    .font(.title3.weight(.semibold))
+                Label(guide.ready ? "Skybridge is ready" : "Set up Skybridge",
+                      systemImage: guide.ready ? "checkmark.seal.fill" : "hand.raised.fill")
+                    .font(.title2.weight(.semibold))
                 Spacer()
-                Button("Done") { dismiss() }
-                    .buttonStyle(.borderedProminent)
+                Button("Done") { dismiss() }.buttonStyle(.bordered)
             }
-            VStack(alignment: .leading, spacing: 5) {
-                Label("Share one window", systemImage: "macwindow.badge.plus")
-                    .font(.headline)
-                Text("Use Add a window to choose what to share in the macOS picker. No broad permission is required.")
+            if guide.ready {
+                Text("Screen Recording and Accessibility are allowed. You can preview and arrange windows.")
+            } else {
+                Text("Choose the access you need. For one window, use Add a window without granting broad access.")
+                    .foregroundStyle(.secondary)
+                ForEach(scopes, id: \.self) { scope in
+                    permission(scope)
+                }
+                if scopes.contains(where: { guide.requested.contains($0) && !guide.access.allows($0) }) {
+                    Text("Turn on Skybridge in Privacy & Security. If the status stays the same, quit and reopen Skybridge.")
+                        .foregroundStyle(.secondary)
+                }
+                Button { guide.refresh() } label: {
+                    Label("Recheck access", systemImage: "arrow.clockwise")
+                }.buttonStyle(.link)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-            ForEach(DesktopAccess.Scope.allCases, id: \.self) { scope in
-                permission(scope)
-                Divider()
-            }
-            Text("After changing access, recheck here. If macOS asks you to quit and reopen Skybridge, do that before trying again.")
-                .foregroundStyle(.secondary)
-            Button {
-                recheck()
-            } label: {
-                Label("Recheck access", systemImage: "arrow.clockwise")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
         }
         .font(.body)
         .fixedSize(horizontal: false, vertical: true)
         .padding(20)
         .frame(width: 405)
-        .onAppear(perform: recheck)
+        .onAppear { guide.refresh() }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guide.refresh()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            recheck()
+            guide.refresh()
         }
     }
 
     private func permission(_ scope: DesktopAccess.Scope) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let allowed = guide.access.allows(scope)
+        let attempted = guide.requested.contains(scope)
+        return VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text(scope.rawValue).font(.headline)
+                Label(scope.rawValue, systemImage: scope == .screen ? "macwindow.on.rectangle" : "accessibility")
+                    .font(.headline)
                 Spacer()
-                Label(access.status(scope), systemImage: access.allows(scope)
-                    ? "checkmark.circle.fill" : "lock.circle")
-                    .foregroundStyle(access.allows(scope) ? Color.mint : Color.orange)
+                Label(guide.access.status(scope), systemImage: allowed ? "checkmark.circle.fill" : "lock.circle")
+                    .foregroundStyle(allowed ? Color.mint : Color.orange)
             }
-            Text(scope.purpose)
-            Button {
-                manualRoute = NSWorkspace.shared.open(scope.settingsURL) ? nil : scope
-            } label: {
-                Label("Open \(scope.rawValue) settings", systemImage: "arrow.up.forward.square")
-            }
-            .buttonStyle(.link)
-            if manualRoute == scope {
-                Text("Open System Settings → Privacy & Security → \(scope.settingsName) and look for Skybridge.")
-                    .foregroundStyle(.secondary)
+            if !allowed {
+                Text(scope.purpose)
+                Button {
+                    if attempted { guide.settings(scope) } else { guide.allow(scope) }
+                } label: {
+                    Text(attempted ? "Open \(scope.rawValue) settings" : "Request \(scope.rawValue)")
+                        .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .modifier(GuideActionStyle())
+                if guide.manualRoute == scope {
+                    Text("In System Settings, open Privacy & Security → \(scope.settingsName).")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
+        .padding(13)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
     }
+}
 
-    private func recheck() {
-        access = DesktopAccess.check()
+private struct GuideActionStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content.buttonStyle(.glassProminent)
+        } else {
+            content.buttonStyle(.borderedProminent)
+        }
     }
 }
