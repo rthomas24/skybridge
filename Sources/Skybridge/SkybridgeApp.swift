@@ -15,6 +15,7 @@ struct SkybridgeApp: App {
             RootView(store: store)
                 .frame(minWidth: 900, minHeight: 600)
         }
+        .defaultSize(width: 1360, height: 860)
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandMenu("Workspace") {
