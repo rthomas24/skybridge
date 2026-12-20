@@ -424,7 +424,8 @@ public final class MapCaptureController: CaptureControlling {
             suspended.insert(sourceID)
         case .stopped(let reason):
             stopCapture(of: sourceID)
-            if let reason, !reason.isEmpty { streamStates[sourceID] = .failed(reason) }
+            // Even a clean system stop must not silently restart on the next refresh.
+            streamStates[sourceID] = .failed(reason?.isEmpty == false ? reason! : "Sharing ended. Choose the window again.")
         }
     }
 
