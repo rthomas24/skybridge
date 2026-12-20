@@ -294,6 +294,32 @@ import Testing
 
     // MARK: Recapture and anchors
 
+    @Test func aSecondSourceCannotTakeOverTheRegionEditor() async throws {
+        let world = World()
+        let first = world.addSource()
+        let second = world.addSource(windowID: 2)
+        await world.service.beginSelection(for: first.id)
+        await world.service.beginSelection(for: second.id)
+        #expect(world.capture.stillRequests == [first.id])
+        let lens = try world.service.commitSelection(region: region, label: nil)
+        #expect(lens.sourceID == first.id)
+        await world.service.beginSelection(for: second.id)
+        #expect(world.service.selection?.sourceID == second.id)
+    }
+
+    @Test func failedRetryCannotPromoteAnOlderCandidate() async throws {
+        let world = World()
+        let source = world.addSource()
+        let lens = try await world.service.addLens(of: source.id, locator: SourceLocator(region: region))
+        world.capture.capturedAt.addTimeInterval(20)
+        #expect(await world.service.recapture(lens.id) == .comparisonReady)
+        world.capture.shouldThrow = true
+        #expect(await world.service.recapture(lens.id) == nil)
+        #expect(world.service.images.candidate(for: lens.id) == nil)
+        world.service.replaceWithCurrent(lens.id)
+        #expect(world.store.excerpts == [lens])
+    }
+
     @Test func recaptureIsHeldForComparisonUntilTheUserReplaces() async throws {
         let world = World()
         let source = world.addSource()
@@ -376,6 +402,16 @@ import Testing
         #expect(world.store.excerpts.first?.freshness == .anchorLost)
         world.service.refreshFreshness(now: excerpt.capturedAt.addingTimeInterval(61))
         #expect(world.store.excerpts.first?.freshness == .anchorLost)
+
+        // Resizing back does not restore the content that was at the old coordinates.
+        world.capture.frameSize = PixelSize(width: 100, height: 80)
+        #expect(await world.service.recapture(excerpt.id) == .anchorLost)
+        let retry = try #require(world.service.selection)
+        #expect(retry.suggestedRegion == nil)
+        #expect(retry.prefilledLabel.isEmpty)
+        #expect(world.service.images.candidate(for: excerpt.id) == nil)
+        world.service.cancelSelection()
+        world.capture.frameSize = PixelSize(width: 100, height: 60)
 
         // Selecting again replaces picture, region, label and time together.
         _ = await world.service.recapture(excerpt.id)

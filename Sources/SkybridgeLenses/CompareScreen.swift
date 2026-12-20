@@ -233,7 +233,7 @@ private struct SourceColumn: View {
                         Task { await service.beginSelection(for: source.id) }
                     }
                     .buttonStyle(LensButtonStyle(prominent: true))
-                    .disabled(busy)
+                    .disabled(store.sourcesHidden || !service.busySourceIDs.isEmpty)
                 }
             } else {
                 Text(cannotCaptureReason).font(LensFont.label)
@@ -310,7 +310,7 @@ struct LensCard: View {
                     Task { await service?.recapture(excerpt.id) }
                 }
                 .buttonStyle(LensButtonStyle())
-                .disabled(busy || !canCapture)
+                .disabled(store.sourcesHidden || service?.busySourceIDs.isEmpty != true || !canCapture)
                 Button("Open original") { openOriginal(store: store, source: source) }
                     .buttonStyle(LensButtonStyle())
             }
@@ -374,11 +374,11 @@ struct LensCard: View {
         let alias = store.privacy.displayName(for: source)
         let now = Date()
         VStack(alignment: .leading, spacing: 8) {
-            Text("COMPARE WITH CURRENT").font(LensFont.heading)
+            Text("COMPARE WITH RECAPTURE").font(LensFont.heading)
             Text("Skybridge has not compared these pictures. Look at both. The lens keeps citing "
                 + "the snapshot above until you replace it.")
                 .font(LensFont.label).fixedSize(horizontal: false, vertical: true)
-            Text("CURRENT · captured \(LensFreshnessText.timeText(candidate.capturedAt, now: now)) · not cited")
+            Text("RECAPTURE · captured \(LensFreshnessText.timeText(candidate.capturedAt, now: now)) · not cited")
                 .font(LensFont.labelStrong)
             if store.sourcesHidden || !LensPictureState.mayDrawStoredPicture(of: source, policy: store.privacy) {
                 LensPicturePlaceholder(
@@ -387,7 +387,8 @@ struct LensCard: View {
                 LensPicture(picture: candidate, alias: alias, availableWidth: width - 20, enlarged: isEnlarged)
             }
             HStack(spacing: 8) {
-                Button("Replace cited snapshot with current") { service.replaceWithCurrent(excerpt.id) }
+                Button("Use this recapture") { service.replaceWithCurrent(excerpt.id) }
+                    .disabled(store.sourcesHidden || !store.privacy.mayShowPixels(of: source))
                     .buttonStyle(LensButtonStyle(prominent: true))
                 Button("Keep cited snapshot") { service.keepCited(excerpt.id) }
                     .buttonStyle(LensButtonStyle())

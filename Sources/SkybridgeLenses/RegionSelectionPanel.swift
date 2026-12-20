@@ -72,7 +72,7 @@ struct RegionSelectionPanel: View {
                 HStack(spacing: 8) {
                     Button(selection.replacing == nil ? "Create lens" : "Replace lens with this region") { commit() }
                         .buttonStyle(LensButtonStyle(prominent: true))
-                        .disabled(region == nil)
+                        .disabled(store.sourcesHidden || region == nil)
                     Button("Select whole window") { region = .full }
                         .buttonStyle(LensButtonStyle())
                     Button("Cancel") { service.cancelSelection() }

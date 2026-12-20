@@ -183,6 +183,8 @@ public final class LensCaptureService: ExcerptCapturing {
         }
         var outcome: RecaptureOutcome?
         await withBusy(excerpt.sourceID) {
+            // A failed retry must not leave the earlier comparison available for citation.
+            self.images.setCandidate(nil, for: excerptID)
             let frame = try await self.acquireFrame(of: excerpt.sourceID)
             // The lens may have been removed while the still was being taken.
             guard let current = store.excerpts.first(where: { $0.id == excerptID }) else {
@@ -190,10 +192,16 @@ public final class LensCaptureService: ExcerptCapturing {
             }
             let size = PixelSize(width: frame.image.width, height: frame.image.height)
             let verdict = AnchorCheck.evaluate(reference: self.images.frameSize(for: excerptID), current: size)
+            // Returning to the original dimensions does not restore a lost anchor.
+            if current.freshness == .anchorLost {
+                self.openSelection(frame: frame, replacing: current, verdict: nil)
+                self.selection?.note = "ANCHOR LOST. The window changed size earlier. Select the region again."
+                outcome = .anchorLost
+                return
+            }
             switch verdict {
             case .geometryChanged:
                 store.updateExcerpt(excerptID) { $0.freshness = .anchorLost }
-                self.images.setCandidate(nil, for: excerptID)
                 self.openSelection(frame: frame, replacing: current, verdict: verdict)
                 outcome = .anchorLost
             case .matches where self.images.picture(for: excerptID) != nil:
@@ -345,7 +353,9 @@ public final class LensCaptureService: ExcerptCapturing {
     }
 
     private func withBusy(_ sourceID: SourceID, _ work: @MainActor () async throws -> Void) async {
-        guard !busySourceIDs.contains(sourceID) else { return }
+        // Both new lenses and recaptures may need the one region editor. Reserve it
+        // before awaiting a still so late frames cannot replace another selection.
+        guard busySourceIDs.isEmpty, selection == nil else { return }
         busySourceIDs.insert(sourceID)
         notices[sourceID] = nil
         defer { busySourceIDs.remove(sourceID) }
