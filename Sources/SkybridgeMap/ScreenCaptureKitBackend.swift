@@ -1,0 +1,330 @@
+import AppKit
+import CoreGraphics
+import CoreMedia
+import Foundation
+import ScreenCaptureKit
+import SkybridgeCore
+import VideoToolbox
+
+/// The ScreenCaptureKit side of capture: the system picker, one small `SCStream` per
+/// window, and single stills. Public APIs only. Frames stay in memory; nothing here
+/// writes a file, and nothing here generates input.
+///
+/// It holds no policy. `MapCaptureController` checks exclusion, consent and mode before
+/// every call that reaches this type.
+@MainActor
+final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
+    private final class StreamBox {
+        let stream: SCStream
+        let output: StreamOutput
+        init(stream: SCStream, output: StreamOutput) {
+            self.stream = stream
+            self.output = output
+        }
+    }
+
+    private let windowList: any WindowListProviding
+    /// Filters returned by the system picker, by window ID. Session only.
+    private var pickedFilters: [UInt32: SCContentFilter] = [:]
+    /// Windows from `SCShareableContent`, filled only in Full Map mode.
+    private var shareableWindows: [UInt32: SCWindow] = [:]
+    private var streams: [SourceID: StreamBox] = [:]
+    private var pickerContinuation: CheckedContinuation<SCContentFilter?, Error>?
+    private var isObservingPicker = false
+    private let sampleQueue = DispatchQueue(label: "skybridge.map.thumbnails", qos: .utility)
+
+    init(windowList: any WindowListProviding = QuartzWindowListProvider()) {
+        self.windowList = windowList
+    }
+
+    // MARK: Authorization
+
+    func preflightAuthorization() -> CaptureAuthorization {
+        // Reads the current state. Does not prompt.
+        CGPreflightScreenCaptureAccess() ? .authorized : .notDetermined
+    }
+
+    func requestBroadAccess() async -> CaptureAuthorization {
+        do {
+            // Asking for shareable content is what makes macOS show the Screen Recording
+            // prompt when the grant is missing.
+            try await refreshShareableWindows()
+            return .authorized
+        } catch {
+            return .denied
+        }
+    }
+
+    private func refreshShareableWindows() async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(
+            true, onScreenWindowsOnly: false)
+        shareableWindows = Dictionary(
+            content.windows.map { ($0.windowID, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    // MARK: Picker
+
+    func presentPicker(excludedBundleIDs: [String]) async throws -> DiscoveredWindow? {
+        guard pickerContinuation == nil else { throw CaptureError.pickerBusy }
+        let picker = SCContentSharingPicker.shared
+        var configuration = SCContentSharingPickerConfiguration()
+        configuration.allowedPickerModes = .singleWindow
+        configuration.excludedBundleIDs = excludedBundleIDs
+        configuration.allowsChangingSelectedContent = false
+        picker.defaultConfiguration = configuration
+        if !isObservingPicker {
+            picker.add(self)
+            isObservingPicker = true
+        }
+        picker.isActive = true
+
+        let filter = try await withCheckedThrowingContinuation {
+            (continuation: CheckedContinuation<SCContentFilter?, Error>) in
+            pickerContinuation = continuation
+            picker.present(using: .window)
+        }
+        guard let filter else { return nil }
+        let window = try identify(filter)
+        pickedFilters[window.binding.windowID] = filter
+        return window
+    }
+
+    /// Works out which single window a picker filter refers to.
+    private func identify(_ filter: SCContentFilter) throws -> DiscoveredWindow {
+        if #available(macOS 15.2, *) {
+            let windows = filter.includedWindows
+            guard windows.count == 1, let window = windows.first,
+                  let app = window.owningApplication
+            else { throw CaptureError.pickedContentNotIdentified }
+            let title = window.title ?? ""
+            return DiscoveredWindow(
+                binding: WindowBinding(processID: app.processID, windowID: window.windowID),
+                appName: app.applicationName.isEmpty ? "Unknown app" : app.applicationName,
+                bundleID: app.bundleIdentifier.isEmpty ? nil : app.bundleIdentifier,
+                title: title.isEmpty ? nil : UntrustedText(title),
+                isOnScreen: window.isOnScreen, isMinimized: nil)
+        }
+        // macOS 14.0 to 15.1 do not say which window a filter holds. Match the filter's
+        // rectangle against the public window list and accept only a single exact match.
+        let rect = filter.contentRect
+        let matches = WindowFilter().discoveredWindows(from: windowList.windowList().filter {
+            abs($0.bounds.width - rect.width) <= 1 && abs($0.bounds.height - rect.height) <= 1
+                && abs($0.bounds.minX - rect.minX) <= 1 && abs($0.bounds.minY - rect.minY) <= 1
+        })
+        guard matches.count == 1 else { throw CaptureError.pickedContentNotIdentified }
+        return matches[0]
+    }
+
+    func hasPickedContent(windowID: UInt32) -> Bool {
+        pickedFilters[windowID] != nil
+    }
+
+    func forgetPickedContent(windowID: UInt32) {
+        pickedFilters.removeValue(forKey: windowID)
+    }
+
+    private func finishPicker(_ result: Result<SCContentFilter?, Error>) {
+        guard let continuation = pickerContinuation else { return }
+        pickerContinuation = nil
+        continuation.resume(with: result)
+    }
+
+    // MARK: Streams
+
+    private func filter(for target: CaptureTarget, mode: CaptureMode) async throws -> SCContentFilter {
+        let windowID = target.binding.windowID
+        switch mode {
+        case .curated:
+            guard let filter = pickedFilters[windowID] else {
+                throw CaptureError.refused(.notPicked)
+            }
+            return filter
+        case .fullMap:
+            if shareableWindows[windowID] == nil { try await refreshShareableWindows() }
+            guard let window = shareableWindows[windowID] else {
+                throw CaptureError.windowNotShareable
+            }
+            return SCContentFilter(desktopIndependentWindow: window)
+        }
+    }
+
+    private static func configuration(
+        for filter: SCContentFilter, fitting maxPixelSize: CGSize
+    ) -> SCStreamConfiguration {
+        let configuration = SCStreamConfiguration()
+        let content = filter.contentRect.size
+        let scale = CGFloat(filter.pointPixelScale)
+        let native = CGSize(
+            width: max(1, content.width * max(1, scale)),
+            height: max(1, content.height * max(1, scale)))
+        let ratio = min(1, maxPixelSize.width / native.width, maxPixelSize.height / native.height)
+        configuration.width = max(2, Int((native.width * ratio).rounded()) / 2 * 2)
+        configuration.height = max(2, Int((native.height * ratio).rounded()) / 2 * 2)
+        configuration.scalesToFit = true
+        configuration.showsCursor = false
+        configuration.capturesAudio = false
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        configuration.ignoreShadowsSingleWindow = true
+        return configuration
+    }
+
+    func startStream(
+        for target: CaptureTarget, mode: CaptureMode, settings: ThumbnailSettings,
+        onEvent: @escaping @MainActor (CaptureEvent) -> Void
+    ) async throws {
+        let filter = try await filter(for: target, mode: mode)
+        let configuration = ScreenCaptureKitBackend.configuration(
+            for: filter, fitting: settings.maxPixelSize)
+        configuration.minimumFrameInterval = CMTime(
+            value: 1, timescale: CMTimeScale(settings.framesPerSecond))
+        configuration.queueDepth = 3
+
+        let output = StreamOutput(onEvent: onEvent)
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
+        try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: sampleQueue)
+        let box = StreamBox(stream: stream, output: output)
+
+        if let previous = streams[target.sourceID] { end(previous) }
+        streams[target.sourceID] = box
+        do {
+            try await stream.startCapture()
+        } catch {
+            if streams[target.sourceID] === box { streams.removeValue(forKey: target.sourceID) }
+            box.output.invalidate()
+            throw error
+        }
+        // Stopped or replaced while starting.
+        if streams[target.sourceID] !== box { end(box) }
+    }
+
+    func stopStream(sourceID: SourceID) {
+        guard let box = streams.removeValue(forKey: sourceID) else { return }
+        end(box)
+    }
+
+    func stopAll() {
+        let all = Array(streams.values)
+        streams.removeAll()
+        all.forEach(end)
+        pickedFilters.removeAll()
+        shareableWindows.removeAll()
+        SCContentSharingPicker.shared.isActive = false
+    }
+
+    private func end(_ box: StreamBox) {
+        // No further frames are delivered from this stream, even if stopping takes a moment.
+        box.output.invalidate()
+        let stream = box.stream
+        Task { try? await stream.stopCapture() }
+    }
+
+    func captureStill(
+        of target: CaptureTarget, mode: CaptureMode, maxPixelSize: CGSize
+    ) async throws -> CGImage {
+        let filter = try await filter(for: target, mode: mode)
+        let configuration = ScreenCaptureKitBackend.configuration(for: filter, fitting: maxPixelSize)
+        return try await SCScreenshotManager.captureImage(
+            contentFilter: filter, configuration: configuration)
+    }
+}
+
+extension ScreenCaptureKitBackend: SCContentSharingPickerObserver {
+    private struct FilterBox: @unchecked Sendable { let filter: SCContentFilter }
+
+    nonisolated func contentSharingPicker(
+        _ picker: SCContentSharingPicker, didCancelFor stream: SCStream?
+    ) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { self.finishPicker(.success(nil)) }
+        }
+    }
+
+    nonisolated func contentSharingPicker(
+        _ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter,
+        for stream: SCStream?
+    ) {
+        let box = FilterBox(filter: filter)
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { self.finishPicker(.success(box.filter)) }
+        }
+    }
+
+    nonisolated func contentSharingPickerStartDidFailWithError(_ error: Error) {
+        let message = error.localizedDescription
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { self.finishPicker(.failure(CaptureError.backend(message))) }
+        }
+    }
+}
+
+/// Receives sample buffers on the capture queue, turns complete frames into `CGImage`s in
+/// memory and hands them to the main actor in order.
+private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let onEvent: @MainActor (CaptureEvent) -> Void
+    private let lock = NSLock()
+    private var isValid = true
+
+    init(onEvent: @escaping @MainActor (CaptureEvent) -> Void) {
+        self.onEvent = onEvent
+    }
+
+    func invalidate() {
+        lock.lock()
+        isValid = false
+        lock.unlock()
+    }
+
+    private var valid: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isValid
+    }
+
+    private func send(_ event: CaptureEvent) {
+        guard valid else { return }
+        let onEvent = onEvent
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.valid else { return }
+            MainActor.assumeIsolated { onEvent(event) }
+        }
+    }
+
+    func stream(
+        _ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
+        of type: SCStreamOutputType
+    ) {
+        guard type == .screen, sampleBuffer.isValid else { return }
+        let now = Date()
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(
+            sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]]
+        let rawStatus = attachments?.first?[.status] as? Int
+        let status = rawStatus.flatMap(SCFrameStatus.init(rawValue:))
+
+        switch status {
+        case .complete?, .started?:
+            guard let pixelBuffer = sampleBuffer.imageBuffer else {
+                send(.idle(at: now))
+                return
+            }
+            var image: CGImage?
+            VTCreateCGImageFromCVPixelBuffer(pixelBuffer, options: nil, imageOut: &image)
+            if let image {
+                send(.frame(image, capturedAt: now))
+            } else {
+                send(.idle(at: now))
+            }
+        case .idle?:
+            send(.idle(at: now))
+        case .suspended?, .blank?:
+            send(.suspended(at: now))
+        case .stopped?:
+            send(.stopped(reason: nil))
+        default:
+            break
+        }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        send(.stopped(reason: error.localizedDescription))
+    }
+}
