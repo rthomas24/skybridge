@@ -88,6 +88,11 @@ public final class MapModel {
             policy: store.privacy, ignoredWindowIDs: ignoredWindowIDs,
             ignoredExcludedApps: ignoredExcludedApps)
         let plan = reconciler.plan(sources: store.sources, discovered: windows)
+        for update in plan.updates where update.endsCapture {
+            if let binding = store.source(update.sourceID)?.binding {
+                capture.forgetPick(windowID: binding.windowID)
+            }
+        }
         WindowReconciler.apply(plan, to: store)
         storeChanged()
     }
@@ -280,6 +285,7 @@ public final class MapModel {
     /// Full Map. Call only from the explicit, explained control.
     public func enableFullMap() async {
         let result = await capture.requestFullMapAccess()
+        guard result != .notDetermined else { return }
         if result == .authorized {
             store?.privacy.captureMode = .fullMap
             notice = nil
@@ -332,6 +338,7 @@ public final class MapModel {
             let stream = capture.thumbnails(for: source)
             consumers[sourceID] = Task { [weak self] in
                 for await frame in stream {
+                    guard !Task.isCancelled else { return }
                     self?.accept(frame)
                 }
                 guard !Task.isCancelled else { return }
@@ -350,7 +357,7 @@ public final class MapModel {
 
     private func mayHoldPicture(of sourceID: SourceID) -> Bool {
         guard let store, let source = store.source(sourceID) else { return false }
-        return store.privacy.mayShowPixels(of: source)
+        return capture.refusal(for: source) == nil
     }
 
     /// The only way a frame gets into the cache. Checked again here because a frame can

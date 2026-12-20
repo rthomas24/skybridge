@@ -172,8 +172,8 @@ public struct WindowReconciler: Sendable {
     public static func apply(_ plan: ReconciliationPlan, to store: WorkspaceStore) -> [Source] {
         for update in plan.updates {
             if update.endsCapture {
-                store.services.capture?.stopCapture(of: update.sourceID)
-                store.services.imageHolders.forEach { $0.purge(sourceID: update.sourceID) }
+                // Consent belongs to the old window, never to a future alias match.
+                store.setPixelConsent(.aliasOnly, for: update.sourceID)
             }
             store.updateSource(update.sourceID) { source in
                 source.binding = update.binding

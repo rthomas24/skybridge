@@ -32,6 +32,7 @@ final class FakeCaptureBackend: CaptureBackend {
     var pickerExclusions: [[String]] = []
     var picked: Set<UInt32> = []
     var startFails = false
+    var beforeReply: (() -> Void)?
 
     var broadAccessRequests = 0
     var startRequests: [CaptureTarget] = []
@@ -45,11 +46,13 @@ final class FakeCaptureBackend: CaptureBackend {
 
     func requestBroadAccess() async -> CaptureAuthorization {
         broadAccessRequests += 1
+        beforeReply?()
         return broadAccessResult
     }
 
     func presentPicker(excludedBundleIDs: [String]) async throws -> DiscoveredWindow? {
         pickerExclusions.append(excludedBundleIDs)
+        beforeReply?()
         if let pickerResult { picked.insert(pickerResult.binding.windowID) }
         return pickerResult
     }
@@ -82,6 +85,7 @@ final class FakeCaptureBackend: CaptureBackend {
         of target: CaptureTarget, mode: CaptureMode, maxPixelSize: CGSize
     ) async throws -> CGImage {
         stillRequests.append(target)
+        beforeReply?()
         return testImage()
     }
 

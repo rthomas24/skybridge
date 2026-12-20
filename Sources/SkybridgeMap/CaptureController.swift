@@ -131,6 +131,9 @@ public final class MapCaptureController: CaptureControlling {
     @ObservationIgnored private var generations: [SourceID: Int] = [:]
     @ObservationIgnored private var lastSignals: [SourceID: Date] = [:]
     @ObservationIgnored private var suspended: Set<SourceID> = []
+    // A stop invalidates even suspended prompts and stills that finish after a resume.
+    @ObservationIgnored private var session = 0
+    @ObservationIgnored private var starts: [SourceID: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextGeneration = 0
 
     /// - Parameters:
@@ -192,9 +195,14 @@ public final class MapCaptureController: CaptureControlling {
 
     public func pickWindow() async throws -> DiscoveredWindow? {
         let policy = policy()
+        let requestedSession = session
         var excluded = Array(policy.excludedBundleIDs).sorted()
         if let own = Bundle.main.bundleIdentifier { excluded.append(own) }
         guard let window = try await backend.presentPicker(excludedBundleIDs: excluded) else {
+            return nil
+        }
+        guard requestedSession == session else {
+            backend.forgetPickedContent(windowID: window.binding.windowID)
             return nil
         }
         // The picker is asked to leave excluded apps out, but the rule is checked here too.
@@ -208,7 +216,9 @@ public final class MapCaptureController: CaptureControlling {
     }
 
     public func requestFullMapAccess() async -> CaptureAuthorization {
+        let requestedSession = session
         let result = await backend.requestBroadAccess()
+        guard requestedSession == session else { return .notDetermined }
         authorization = result
         if result == .authorized {
             mode = .fullMap
@@ -220,6 +230,7 @@ public final class MapCaptureController: CaptureControlling {
     /// Back to Curated. Every stream ends; only windows picked in the system picker can
     /// start again.
     public func useCuratedMode() {
+        session += 1
         guard mode != .curated else { return }
         endAllStreams()
         mode = .curated
@@ -258,8 +269,15 @@ public final class MapCaptureController: CaptureControlling {
         let target = CaptureTarget(sourceID: sourceID, binding: binding, bundleID: current.bundleID)
         let mode = mode
         let settings = settings
-        Task { @MainActor [weak self] in
-            guard let self else { return }
+        starts[sourceID] = Task { @MainActor [weak self] in
+            guard let self, self.generations[sourceID] == generation else { return }
+            defer {
+                if self.generations[sourceID] == generation { self.starts[sourceID] = nil }
+            }
+            guard self.refusal(for: current) == nil else {
+                self.stopCapture(of: sourceID)
+                return
+            }
             do {
                 try await self.backend.startStream(for: target, mode: mode, settings: settings) {
                     [weak self] event in
@@ -291,14 +309,17 @@ public final class MapCaptureController: CaptureControlling {
             throw CaptureError.refused(.noLiveWindow)
         }
         let target = CaptureTarget(sourceID: source.id, binding: binding, bundleID: current.bundleID)
+        let requestedSession = session
         let image = try await backend.captureStill(
             of: target, mode: mode, maxPixelSize: CGSize(width: 2400, height: 1600))
         // Consent may have been withdrawn while the still was being taken.
         if let refusal = refusal(for: source) { throw CaptureError.refused(refusal) }
+        guard requestedSession == session else { throw CaptureError.refused(.captureStopped) }
         return ThumbnailFrame(sourceID: source.id, image: image, capturedAt: now())
     }
 
     public func stopCapture(of sourceID: SourceID) {
+        starts.removeValue(forKey: sourceID)?.cancel()
         let wasKnown = generations.removeValue(forKey: sourceID) != nil
         lastSignals.removeValue(forKey: sourceID)
         suspended.remove(sourceID)
@@ -310,6 +331,7 @@ public final class MapCaptureController: CaptureControlling {
     }
 
     public func stopAllCapture() {
+        session += 1
         endAllStreams()
         // Also forgets the windows picked in Curated mode: after a stop, sharing a window
         // again takes a new, explicit pick.

@@ -25,7 +25,7 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
 
     private let windowList: any WindowListProviding
     /// Filters returned by the system picker, by window ID. Session only.
-    private var pickedFilters: [UInt32: SCContentFilter] = [:]
+    private var pickedFilters: [UInt32: (filter: SCContentFilter, window: DiscoveredWindow)] = [:]
     /// Windows from `SCShareableContent`, filled only in Full Map mode.
     private var shareableWindows: [UInt32: SCWindow] = [:]
     private var streams: [SourceID: StreamBox] = [:]
@@ -85,7 +85,7 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
         }
         guard let filter else { return nil }
         let window = try identify(filter)
-        pickedFilters[window.binding.windowID] = filter
+        pickedFilters[window.binding.windowID] = (filter, window)
         return window
     }
 
@@ -135,13 +135,17 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
         let windowID = target.binding.windowID
         switch mode {
         case .curated:
-            guard let filter = pickedFilters[windowID] else {
+            guard let pick = pickedFilters[windowID],
+                  pick.window.binding.processID == target.binding.processID,
+                  pick.window.bundleID == target.bundleID else {
                 throw CaptureError.refused(.notPicked)
             }
-            return filter
+            return pick.filter
         case .fullMap:
             if shareableWindows[windowID] == nil { try await refreshShareableWindows() }
-            guard let window = shareableWindows[windowID] else {
+            guard let window = shareableWindows[windowID], let owner = window.owningApplication,
+                  owner.processID == target.binding.processID,
+                  owner.bundleIdentifier == target.bundleID else {
                 throw CaptureError.windowNotShareable
             }
             return SCContentFilter(desktopIndependentWindow: window)
@@ -173,6 +177,7 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
         onEvent: @escaping @MainActor (CaptureEvent) -> Void
     ) async throws {
         let filter = try await filter(for: target, mode: mode)
+        try Task.checkCancellation()
         let configuration = ScreenCaptureKitBackend.configuration(
             for: filter, fitting: settings.maxPixelSize)
         configuration.minimumFrameInterval = CMTime(
@@ -208,6 +213,7 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
         all.forEach(end)
         pickedFilters.removeAll()
         shareableWindows.removeAll()
+        finishPicker(.success(nil))
         SCContentSharingPicker.shared.isActive = false
     }
 
@@ -222,6 +228,7 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
         of target: CaptureTarget, mode: CaptureMode, maxPixelSize: CGSize
     ) async throws -> CGImage {
         let filter = try await filter(for: target, mode: mode)
+        try Task.checkCancellation()
         let configuration = ScreenCaptureKitBackend.configuration(for: filter, fitting: maxPixelSize)
         return try await SCScreenshotManager.captureImage(
             contentFilter: filter, configuration: configuration)

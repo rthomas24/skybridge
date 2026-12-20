@@ -261,6 +261,10 @@ import Testing
         h.model.applyDiscovered([])
         await h.settle()
         #expect(h.store.source(source.id)?.availability == .disconnected)
+        #expect(h.store.source(source.id)?.pixelConsent == .aliasOnly)
+        #expect(h.backend.picked.isEmpty)
+        await h.model.enableFullMap()
+        h.model.applyDiscovered([window(1)])
         #expect(h.capture.activeStreamCount == 0)
         #expect(h.model.frames.count == 0)
     }
@@ -337,11 +341,46 @@ import Testing
         for source in h.store.sources { h.model.allowPixels(for: source.id) }
         await h.settle()
         #expect(h.capture.activeStreamCount == 2)
+        for handler in h.backend.handlers.values { handler(.frame(testImage(), capturedAt: Date())) }
+        await h.settle()
+        #expect(h.model.frames.count == 2)
         h.model.useCuratedMode()
         await h.settle()
         #expect(h.capture.mode == .curated)
         #expect(h.capture.activeStreamCount == 0)
         #expect(h.model.frames.count == 0)
+    }
+
+    @Test func stopSupersedesPendingPrompts() async {
+        let h = Harness()
+        h.backend.beforeReply = { [weak capture = h.capture] in capture?.stopAllCapture() }
+        h.backend.pickerResult = window(1)
+        await h.model.pickWindow()
+        #expect(h.capture.isStopped)
+        #expect(h.backend.picked.isEmpty)
+        #expect(h.store.sources.isEmpty)
+        await h.model.enableFullMap()
+        #expect(h.capture.isStopped)
+        #expect(h.capture.mode == .curated)
+        #expect(h.store.privacy.captureMode == .curated)
+    }
+
+    @Test func stopPreventsQueuedStartsAndInvalidatesStillsAcrossResume() async {
+        let h = Harness()
+        let source = liveSource(h)
+        await h.model.enableFullMap()
+        h.model.allowPixels(for: source.id)
+        h.capture.stopAllCapture()
+        await h.settle()
+        #expect(h.backend.startRequests.isEmpty)
+        h.capture.resumeCapture()
+        h.backend.beforeReply = { [weak capture = h.capture] in
+            capture?.stopAllCapture()
+            capture?.resumeCapture()
+        }
+        await #expect(throws: CaptureError.refused(.captureStopped)) {
+            _ = try await h.capture.captureStill(of: source)
+        }
     }
 
     @Test func stillsAreGatedTheSameWay() async throws {
