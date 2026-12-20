@@ -1,0 +1,136 @@
+import AppKit
+import SkybridgeCore
+import SkybridgeMap
+import SwiftUI
+import Testing
+@testable import Skybridge
+
+/// Synthetic images only. No desktop capture, Accessibility reads or system picker.
+private struct PreviewDiscovery: WindowDiscovering {
+    let windows: [DiscoveredWindow]
+    func discoverWindows() async throws -> [DiscoveredWindow] { windows }
+}
+
+@MainActor private final class PreviewBackend: CaptureBackend {
+    let windows = ["Travel notes", "Ridership", "Calendar"].enumerated().map { i, name in
+        DiscoveredWindow(binding: WindowBinding(processID: 9_000_000 + Int32(i), windowID: UInt32(i + 1)),
+                         appName: name, bundleID: "test.preview.\(i)", isOnScreen: true)
+    }
+    var picked = Set<UInt32>()
+    var streams = Set<SourceID>()
+    func preflightAuthorization() -> CaptureAuthorization { .notDetermined }
+    func requestBroadAccess() async -> CaptureAuthorization { Issue.record("Unexpected broad request"); return .denied }
+    func presentPicker(excludedBundleIDs: [String]) async throws -> DiscoveredWindow? {
+        guard let next = windows.first(where: { !picked.contains($0.binding.windowID) }) else { return nil }
+        picked.insert(next.binding.windowID)
+        return next
+    }
+    func cancelPicker() {}
+    func hasPickedContent(windowID: UInt32) -> Bool { picked.contains(windowID) }
+    func forgetPickedContent(windowID: UInt32) { picked.remove(windowID) }
+    func startStream(for target: CaptureTarget, mode: CaptureMode, settings: ThumbnailSettings,
+                     onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws {
+        #expect(mode == .curated)
+        let image = try await captureStill(of: target, mode: mode, maxPixelSize: settings.maxPixelSize)
+        streams.insert(target.sourceID)
+        onEvent(.frame(image, capturedAt: Date()))
+    }
+    func stopStream(sourceID: SourceID) { streams.remove(sourceID) }
+    func stopAll() { streams.removeAll(); picked.removeAll() }
+    func captureStill(of target: CaptureTarget, mode: CaptureMode, maxPixelSize: CGSize) async throws -> CGImage {
+        let renderer = ImageRenderer(content: SampleWindow(id: target.binding.windowID))
+        renderer.scale = 2
+        return try #require(renderer.cgImage)
+    }
+}
+
+private struct SampleWindow: View {
+    let id: UInt32
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack {
+                ForEach([Color.red, .yellow, .green], id: \.self) { color in Circle().fill(color).frame(width: 12) }
+                Spacer()
+                Text("SAMPLE  /  PORTLAND").font(.system(size: 13, weight: .bold, design: .monospaced))
+            }.frame(height: 18)
+            switch id {
+            case 1:
+                Text("By the river").font(.system(size: 39, weight: .bold, design: .serif)).padding(.vertical, 20)
+                ForEach(["Lunch at the market", "Waterfront bike ride", "Sunset at the bridge"], id: \.self) { item in
+                    Divider()
+                    Label(item, systemImage: item.hasPrefix("Lunch") ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 21, weight: .medium))
+                }
+            case 2:
+                Text("Weekly bike trips").font(.system(size: 23, weight: .semibold))
+                Text("12,490").font(.system(size: 54, weight: .bold, design: .rounded))
+                HStack(alignment: .bottom, spacing: 14) {
+                    ForEach(Array([60, 92, 72, 106, 90, 132, 158].enumerated()), id: \.offset) { i, height in
+                        VStack {
+                            RoundedRectangle(cornerRadius: 7).fill(Color.mint.opacity(i == 6 ? 1 : 0.6))
+                                .frame(height: CGFloat(height))
+                            Text(["M","T","W","T","F","S","S"][i]).bold()
+                        }
+                    }
+                }
+            default:
+                Text("Saturday, June 12").font(.system(size: 32, weight: .bold))
+                ForEach(Array(["Market Square", "Bike rental", "Bridge lookout"].enumerated()), id: \.offset) { i, name in
+                    HStack {
+                        Text(["12:30","15:00","19:30"][i]).monospacedDigit()
+                        Capsule().fill(Color.indigo).frame(width: 5)
+                        Text(name).bold()
+                        Spacer()
+                    }.font(.system(size: 20)).padding(14).frame(height: 70)
+                        .background(.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(32).frame(width: 490, height: 416, alignment: .topLeading)
+        .foregroundStyle(id == 2 ? Color.white : Color.black)
+        .background(id == 1 ? Color(red: 1, green: 0.94, blue: 0.78) :
+                    id == 2 ? Color(red: 0.02, green: 0.22, blue: 0.24) :
+                              Color(red: 0.92, green: 0.92, blue: 1))
+    }
+}
+
+@Suite @MainActor struct PreviewRenderTests {
+    /// Set SKYBRIDGE_QA_OUTPUT to an absolute PNG filename to export the real desktop view.
+    @Test func threePrivatePicksRemainVisible() async throws {
+        _ = NSApplication.shared
+        let store = WorkspaceStore()
+        let backend = PreviewBackend()
+        let model = MapFeature.install(into: store, backend: backend, discovery: PreviewDiscovery(windows: backend.windows))
+        defer { store.stopCaptureAndPurge() }
+        await model.refresh()
+        for _ in backend.windows { await model.pickWindow() }
+        for _ in 0..<100 where model.frames.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(backend.streams.count == 3)
+        #expect(store.sources.count == 3)
+        try #require(store.sources.allSatisfy { model.thumbnail(for: $0) != nil })
+        guard let output = ProcessInfo.processInfo.environment["SKYBRIDGE_QA_OUTPUT"], !output.isEmpty else { return }
+        try #require(!DesktopSession.shared.demo)
+        let size = CGSize(width: 1680, height: 720)
+        let host = NSHostingView(rootView: RootView(store: store).frame(width: size.width, height: size.height))
+        host.frame = CGRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        // Probe the three sample backgrounds. This catches empty black tiles even if
+        // the frame cache and the capture controller both report success.
+        for (i, rgb) in [[1.0, 0.94, 0.78], [0.02, 0.22, 0.24], [0.92, 0.92, 1.0]].enumerated() {
+            let x = Int((Double(i) + 0.13) * Double(image.pixelsWide) / 3)
+            let y = image.pixelsHigh / 2
+            let found = stride(from: y - 80, through: y + 80, by: 4).contains { row in
+                guard let c = image.colorAt(x: x, y: row)?.usingColorSpace(.sRGB) else { return false }
+                return zip([c.redComponent, c.greenComponent, c.blueComponent], rgb).allSatisfy {
+                    abs(Double($0.0) - $0.1) < 0.055
+                }
+            }
+            #expect(found, "Missing sample in preview \(i + 1)")
+        }
+        let png = try #require(image.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: output), options: .atomic)
+    }
+}
