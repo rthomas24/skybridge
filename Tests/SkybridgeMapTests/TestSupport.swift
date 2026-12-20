@@ -45,6 +45,7 @@ final class FakeCaptureBackend: CaptureBackend {
     var broadAccessRequests = 0
     var startRequests: [CaptureTarget] = []
     var startModes: [CaptureMode] = []
+    var stillModes: [CaptureMode] = []
     var stillRequests: [CaptureTarget] = []
     var stopRequests: [SourceID] = []
     var stopAllCount = 0
@@ -95,6 +96,7 @@ final class FakeCaptureBackend: CaptureBackend {
         of target: CaptureTarget, mode: CaptureMode, maxPixelSize: CGSize
     ) async throws -> CGImage {
         stillRequests.append(target)
+        stillModes.append(mode)
         beforeReply?()
         return testImage()
     }

@@ -136,6 +136,7 @@ public final class MapCaptureController: CaptureControlling {
     @ObservationIgnored private let currentSource: (SourceID) -> Source?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var continuations: [SourceID: AsyncStream<ThumbnailFrame>.Continuation] = [:]
+    @ObservationIgnored private var streamModes: [SourceID: CaptureMode] = [:]
     @ObservationIgnored private var generations: [SourceID: Int] = [:]
     @ObservationIgnored private var lastSignals: [SourceID: Date] = [:]
     @ObservationIgnored private var suspended: Set<SourceID> = []
@@ -202,12 +203,17 @@ public final class MapCaptureController: CaptureControlling {
         guard policy.mayShowPixels(of: current), let binding = current.binding else {
             return .noLiveWindow
         }
-        switch mode {
+        switch route(for: current) {
         case .curated:
             return backend.hasPickedContent(windowID: binding.windowID) ? nil : .notPicked
         case .fullMap:
             return authorization == .authorized ? nil : .notAuthorized
         }
+    }
+
+    /// A picker filter remains authoritative even while other windows use broad access.
+    private func route(for source: Source) -> CaptureMode {
+        hasPicked(source) ? .curated : mode
     }
 
     // MARK: CaptureControlling
@@ -262,6 +268,7 @@ public final class MapCaptureController: CaptureControlling {
             throw CaptureError.pickedExcludedApp
         }
         // Picking a window is an explicit request to capture, so it ends a "stopped" state.
+        if isStopped { mode = .curated }
         isStopped = false
         return window
     }
@@ -274,6 +281,12 @@ public final class MapCaptureController: CaptureControlling {
         if result == .authorized {
             mode = .fullMap
             isStopped = false
+        } else {
+            mode = .curated
+            // A lost broad grant cannot invalidate an independent picker share.
+            for id in streamModes.compactMap({ $0.value == .fullMap ? $0.key : nil }) {
+                stopCapture(of: id)
+            }
         }
         return result
     }
@@ -319,7 +332,8 @@ public final class MapCaptureController: CaptureControlling {
         }
 
         let target = CaptureTarget(sourceID: sourceID, binding: binding, bundleID: current.bundleID)
-        let mode = mode
+        let mode = route(for: current)
+        streamModes[sourceID] = mode
         let settings = settings
         starts[sourceID] = Task { @MainActor [weak self] in
             guard let self, self.generations[sourceID] == generation else { return }
@@ -363,7 +377,7 @@ public final class MapCaptureController: CaptureControlling {
         let target = CaptureTarget(sourceID: source.id, binding: binding, bundleID: current.bundleID)
         let requestedSession = session
         let image = try await backend.captureStill(
-            of: target, mode: mode, maxPixelSize: CGSize(width: 2400, height: 1600))
+            of: target, mode: route(for: current), maxPixelSize: CGSize(width: 2400, height: 1600))
         // Consent may have been withdrawn while the still was being taken.
         if let refusal = refusal(for: source) { throw CaptureError.refused(refusal) }
         guard requestedSession == session else { throw CaptureError.refused(.captureStopped) }
@@ -372,6 +386,7 @@ public final class MapCaptureController: CaptureControlling {
 
     public func stopCapture(of sourceID: SourceID) {
         starts.removeValue(forKey: sourceID)?.cancel()
+        streamModes.removeValue(forKey: sourceID)
         let wasKnown = generations.removeValue(forKey: sourceID) != nil
         lastSignals.removeValue(forKey: sourceID)
         suspended.remove(sourceID)
