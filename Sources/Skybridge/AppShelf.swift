@@ -42,8 +42,8 @@ struct OutlineMap {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                kCGNullWindowID) as? [[String: Any]] ?? []
         for row in list {
-            guard let id = row[kCGWindowNumber as String] as? UInt32,
-                  let pid = row[kCGWindowOwnerPID as String] as? Int32,
+            guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
                   let binding = sources.first(where: {
                       $0.binding?.windowID == id && $0.binding?.processID == pid
                   })?.binding,
@@ -97,13 +97,12 @@ struct AppShelf: View {
             }
         }
         .padding(.horizontal, 14)
-        .task {
+        .task(id: sources) {
             while !Task.isCancelled {
                 outlines = OutlineMap.read(sources)
                 try? await Task.sleep(for: .seconds(2))
             }
         }
-        .onChange(of: sources) { outlines = OutlineMap.read(sources) }
     }
 
     private func tile(_ app: NSRunningApplication, windows: [Source], index: Int) -> some View {
@@ -136,7 +135,7 @@ struct AppShelf: View {
                     if windows.isEmpty {
                         Text("Open app").font(.title3).foregroundStyle(.secondary)
                     } else {
-                        Canvas { context, size in
+                        Canvas { [outlines] context, size in
                             let desktop = outlines.project(outlines.desktop, into: size)
                             guard !desktop.isEmpty else { return }
                             context.stroke(Path(roundedRect: desktop, cornerRadius: 6),
