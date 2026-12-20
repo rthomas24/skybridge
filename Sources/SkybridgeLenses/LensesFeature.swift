@@ -1,12 +1,24 @@
 import SkybridgeCore
 import SwiftUI
 
-/// Entry points the app shell calls. The Lenses feature replaces the bodies; the names
-/// and signatures are the contract with the shell.
+/// Entry points the app shell calls. The names and signatures are the contract with the
+/// shell.
 public enum LensesFeature {
     /// Register excerpt capture and the in-memory image store on `store.services`.
+    /// Safe to call more than once.
     @MainActor
-    public static func install(into store: WorkspaceStore) {}
+    public static func install(into store: WorkspaceStore) {
+        if store.services.excerpts is LensCaptureService { return }
+        let service = LensCaptureService(store: store)
+        store.services.excerpts = service
+        store.services.imageHolders.append(service.images)
+    }
+
+    /// The service `install(into:)` registered, if it was.
+    @MainActor
+    static func service(in store: WorkspaceStore) -> LensCaptureService? {
+        store.services.excerpts as? LensCaptureService
+    }
 }
 
 /// The Compare view: readable excerpts side by side.
@@ -18,9 +30,7 @@ public struct CompareFeatureView: View {
     }
 
     public var body: some View {
-        ContentUnavailableView(
-            "Compare", systemImage: "rectangle.split.2x1",
-            description: Text("The Lenses feature is not installed yet."))
+        CompareScreen(store: store, service: LensesFeature.service(in: store))
     }
 }
 
@@ -33,6 +43,6 @@ public struct LensColumnView: View {
     }
 
     public var body: some View {
-        EmptyView()
+        LensColumn(store: store, service: LensesFeature.service(in: store))
     }
 }
