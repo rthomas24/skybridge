@@ -1,0 +1,360 @@
+import CoreGraphics
+import Foundation
+import Observation
+import SkybridgeCore
+
+/// What a stream is asked to capture.
+public struct CaptureTarget: Hashable, Sendable {
+    public var sourceID: SourceID
+    public var binding: WindowBinding
+    public var bundleID: String?
+
+    public init(sourceID: SourceID, binding: WindowBinding, bundleID: String?) {
+        self.sourceID = sourceID
+        self.binding = binding
+        self.bundleID = bundleID
+    }
+}
+
+/// Thumbnails are for finding, not reading: small and slow on purpose.
+public struct ThumbnailSettings: Hashable, Sendable {
+    /// Longest edges of the output, in pixels.
+    public var maxPixelSize: CGSize
+    /// Frames per second. Kept between 1 and 5.
+    public var framesPerSecond: Int
+
+    public init(maxPixelSize: CGSize = CGSize(width: 480, height: 320), framesPerSecond: Int = 2) {
+        self.maxPixelSize = maxPixelSize
+        self.framesPerSecond = min(5, max(1, framesPerSecond))
+    }
+}
+
+/// What a running stream reports.
+public enum CaptureEvent: @unchecked Sendable {
+    case frame(CGImage, capturedAt: Date)
+    /// The stream is alive and the content did not change.
+    case idle(at: Date)
+    /// The system suspended updates (for example the window was minimised).
+    case suspended(at: Date)
+    case stopped(reason: String?)
+}
+
+public enum CaptureError: Error, Hashable, Sendable {
+    case refused(CaptureRefusal)
+    case pickerBusy
+    /// The picker returned something that is not exactly one identifiable window.
+    case pickedContentNotIdentified
+    /// The user picked a window of an excluded app. Nothing is kept.
+    case pickedExcludedApp
+    case windowNotShareable
+    case backend(String)
+
+    public var displayText: String {
+        switch self {
+        case .refused(.excluded): return "That app is excluded and is never captured."
+        case .refused(.noConsent): return "Pixels are not allowed for that source."
+        case .refused(.captureStopped): return "Capture is stopped."
+        case .refused(.notPicked): return "Pick that window first."
+        case .refused(.notAuthorized): return "Screen Recording is not granted."
+        case .refused: return "That source has no window to capture."
+        case .pickerBusy: return "The window picker is already open."
+        case .pickedContentNotIdentified:
+            return "Skybridge could not tell which single window was picked. Nothing was shared."
+        case .pickedExcludedApp:
+            return "That app is excluded. Nothing was shared."
+        case .windowNotShareable: return "macOS did not offer that window for capture."
+        case .backend(let text): return text
+        }
+    }
+}
+
+/// The operating-system side of capture. The real one wraps ScreenCaptureKit; tests use a
+/// fake so that no test ever asks macOS for screen content or a permission.
+///
+/// A backend holds no policy. `MapCaptureController` decides what may be captured and only
+/// then calls it.
+@MainActor
+public protocol CaptureBackend: AnyObject {
+    /// The current Screen Recording state, read without prompting.
+    func preflightAuthorization() -> CaptureAuthorization
+    /// Asks macOS for broad Screen Recording access. May show a system prompt.
+    func requestBroadAccess() async -> CaptureAuthorization
+    /// Shows the system window picker. Returns nil if the user cancels.
+    func presentPicker(excludedBundleIDs: [String]) async throws -> DiscoveredWindow?
+    /// Whether the user has picked this window in the system picker this session.
+    func hasPickedContent(windowID: UInt32) -> Bool
+    func forgetPickedContent(windowID: UInt32)
+    func startStream(
+        for target: CaptureTarget, mode: CaptureMode, settings: ThumbnailSettings,
+        onEvent: @escaping @MainActor (CaptureEvent) -> Void
+    ) async throws
+    func stopStream(sourceID: SourceID)
+    /// Ends every stream and forgets every picked window.
+    func stopAll()
+    func captureStill(
+        of target: CaptureTarget, mode: CaptureMode, maxPixelSize: CGSize
+    ) async throws -> CGImage
+}
+
+/// Owns capture for the whole app and is the one place the privacy rules are enforced
+/// before any pixels are requested.
+///
+/// - Curated mode (the default): a source can be captured only after the user picked its
+///   window in the system picker.
+/// - Full Map mode: entered only through `requestFullMapAccess()`, which the Map calls
+///   from an explicit control. It never switches by itself, and a saved preference does
+///   not turn it back on at launch.
+/// - In both modes the backend is asked for nothing unless the source is not excluded and
+///   the user allowed its pixels (`PrivacyPolicy.mayShowPixels`).
+/// - After `stopAllCapture()` nothing starts again until the user resumes or picks.
+@MainActor
+@Observable
+public final class MapCaptureController: CaptureControlling {
+    public enum StreamState: Hashable, Sendable {
+        case starting
+        case running
+        case failed(String)
+    }
+
+    public private(set) var mode: CaptureMode = .curated
+    public private(set) var authorization: CaptureAuthorization
+    /// True after "stop capture" until the user resumes.
+    public private(set) var isStopped = false
+    public private(set) var streamStates: [SourceID: StreamState] = [:]
+
+    @ObservationIgnored public var settings = ThumbnailSettings()
+    @ObservationIgnored private let backend: any CaptureBackend
+    @ObservationIgnored private let policy: () -> PrivacyPolicy
+    @ObservationIgnored private let currentSource: (SourceID) -> Source?
+    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private var continuations: [SourceID: AsyncStream<ThumbnailFrame>.Continuation] = [:]
+    @ObservationIgnored private var generations: [SourceID: Int] = [:]
+    @ObservationIgnored private var lastSignals: [SourceID: Date] = [:]
+    @ObservationIgnored private var suspended: Set<SourceID> = []
+    @ObservationIgnored private var nextGeneration = 0
+
+    /// - Parameters:
+    ///   - policy: The live privacy policy. Read at every decision, never cached.
+    ///   - currentSource: The store's current copy of a source, so a stale value passed by
+    ///     a caller cannot carry consent that has since been revoked.
+    public init(
+        backend: any CaptureBackend, policy: @escaping () -> PrivacyPolicy,
+        currentSource: @escaping (SourceID) -> Source?, now: @escaping () -> Date = Date.init
+    ) {
+        self.backend = backend
+        self.policy = policy
+        self.currentSource = currentSource
+        self.now = now
+        self.authorization = backend.preflightAuthorization()
+    }
+
+    public var activeStreamCount: Int { continuations.count }
+
+    public func isStreaming(_ sourceID: SourceID) -> Bool {
+        continuations[sourceID] != nil
+    }
+
+    /// When the stream for a source last reported anything at all.
+    public func lastSignal(for sourceID: SourceID) -> Date? { lastSignals[sourceID] }
+
+    public func isSuspended(_ sourceID: SourceID) -> Bool { suspended.contains(sourceID) }
+
+    public func hasPicked(_ source: Source) -> Bool {
+        guard let binding = source.binding else { return false }
+        return backend.hasPickedContent(windowID: binding.windowID)
+    }
+
+    /// Drops the pick for one window, so Curated capture of it needs a new pick.
+    public func forgetPick(windowID: UInt32) {
+        backend.forgetPickedContent(windowID: windowID)
+    }
+
+    /// Why this source may not be captured right now, or nil if it may. Every path that
+    /// reaches the backend goes through here first.
+    public func refusal(for source: Source) -> CaptureRefusal? {
+        if isStopped { return .captureStopped }
+        guard let current = currentSource(source.id) else { return .unknownSource }
+        let policy = policy()
+        if policy.isExcluded(current) { return .excluded }
+        guard current.pixelConsent == .pixelsAllowed else { return .noConsent }
+        guard policy.mayShowPixels(of: current), let binding = current.binding else {
+            return .noLiveWindow
+        }
+        switch mode {
+        case .curated:
+            return backend.hasPickedContent(windowID: binding.windowID) ? nil : .notPicked
+        case .fullMap:
+            return authorization == .authorized ? nil : .notAuthorized
+        }
+    }
+
+    // MARK: CaptureControlling
+
+    public func pickWindow() async throws -> DiscoveredWindow? {
+        let policy = policy()
+        var excluded = Array(policy.excludedBundleIDs).sorted()
+        if let own = Bundle.main.bundleIdentifier { excluded.append(own) }
+        guard let window = try await backend.presentPicker(excludedBundleIDs: excluded) else {
+            return nil
+        }
+        // The picker is asked to leave excluded apps out, but the rule is checked here too.
+        if self.policy().isExcluded(bundleID: window.bundleID) {
+            backend.forgetPickedContent(windowID: window.binding.windowID)
+            throw CaptureError.pickedExcludedApp
+        }
+        // Picking a window is an explicit request to capture, so it ends a "stopped" state.
+        isStopped = false
+        return window
+    }
+
+    public func requestFullMapAccess() async -> CaptureAuthorization {
+        let result = await backend.requestBroadAccess()
+        authorization = result
+        if result == .authorized {
+            mode = .fullMap
+            isStopped = false
+        }
+        return result
+    }
+
+    /// Back to Curated. Every stream ends; only windows picked in the system picker can
+    /// start again.
+    public func useCuratedMode() {
+        guard mode != .curated else { return }
+        endAllStreams()
+        mode = .curated
+    }
+
+    /// Explicit "Resume capture" after a stop.
+    public func resumeCapture() {
+        isStopped = false
+    }
+
+    public func thumbnails(for source: Source) -> AsyncStream<ThumbnailFrame> {
+        guard refusal(for: source) == nil, let current = currentSource(source.id),
+              let binding = current.binding
+        else {
+            return AsyncStream { $0.finish() }
+        }
+        // One stream per source: a second request replaces the first.
+        stopCapture(of: source.id)
+
+        let sourceID = source.id
+        nextGeneration += 1
+        let generation = nextGeneration
+        generations[sourceID] = generation
+        streamStates[sourceID] = .starting
+
+        let (stream, continuation) = AsyncStream<ThumbnailFrame>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        continuations[sourceID] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.generations[sourceID] == generation else { return }
+                self.stopCapture(of: sourceID)
+            }
+        }
+
+        let target = CaptureTarget(sourceID: sourceID, binding: binding, bundleID: current.bundleID)
+        let mode = mode
+        let settings = settings
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.backend.startStream(for: target, mode: mode, settings: settings) {
+                    [weak self] event in
+                    self?.handle(event, sourceID: sourceID, generation: generation)
+                }
+                if self.generations[sourceID] == generation {
+                    if self.streamStates[sourceID] == .starting {
+                        self.streamStates[sourceID] = .running
+                    }
+                } else {
+                    // Stopped while it was starting: make sure the backend lets go, unless
+                    // a newer stream for the same source has taken its place.
+                    if self.generations[sourceID] == nil {
+                        self.backend.stopStream(sourceID: sourceID)
+                    }
+                }
+            } catch {
+                guard self.generations[sourceID] == generation else { return }
+                self.stopCapture(of: sourceID)
+                self.streamStates[sourceID] = .failed(MapCaptureController.describe(error))
+            }
+        }
+        return stream
+    }
+
+    public func captureStill(of source: Source) async throws -> ThumbnailFrame {
+        if let refusal = refusal(for: source) { throw CaptureError.refused(refusal) }
+        guard let current = currentSource(source.id), let binding = current.binding else {
+            throw CaptureError.refused(.noLiveWindow)
+        }
+        let target = CaptureTarget(sourceID: source.id, binding: binding, bundleID: current.bundleID)
+        let image = try await backend.captureStill(
+            of: target, mode: mode, maxPixelSize: CGSize(width: 2400, height: 1600))
+        // Consent may have been withdrawn while the still was being taken.
+        if let refusal = refusal(for: source) { throw CaptureError.refused(refusal) }
+        return ThumbnailFrame(sourceID: source.id, image: image, capturedAt: now())
+    }
+
+    public func stopCapture(of sourceID: SourceID) {
+        let wasKnown = generations.removeValue(forKey: sourceID) != nil
+        lastSignals.removeValue(forKey: sourceID)
+        suspended.remove(sourceID)
+        streamStates.removeValue(forKey: sourceID)
+        if let continuation = continuations.removeValue(forKey: sourceID) {
+            continuation.finish()
+        }
+        if wasKnown { backend.stopStream(sourceID: sourceID) }
+    }
+
+    public func stopAllCapture() {
+        endAllStreams()
+        // Also forgets the windows picked in Curated mode: after a stop, sharing a window
+        // again takes a new, explicit pick.
+        backend.stopAll()
+        isStopped = true
+    }
+
+    // MARK: Internals
+
+    private func endAllStreams() {
+        for sourceID in Array(generations.keys) { stopCapture(of: sourceID) }
+        streamStates.removeAll()
+        lastSignals.removeAll()
+        suspended.removeAll()
+    }
+
+    private func handle(_ event: CaptureEvent, sourceID: SourceID, generation: Int) {
+        // Late callbacks from a stream that has been stopped or replaced are dropped.
+        guard generations[sourceID] == generation, let continuation = continuations[sourceID]
+        else { return }
+        // Re-check on every frame: consent, exclusion and "stop" take effect at once, even
+        // if a frame was already on its way.
+        guard let source = currentSource(sourceID), refusal(for: source) == nil else {
+            stopCapture(of: sourceID)
+            return
+        }
+        switch event {
+        case .frame(let image, let capturedAt):
+            lastSignals[sourceID] = capturedAt
+            suspended.remove(sourceID)
+            if streamStates[sourceID] != .running { streamStates[sourceID] = .running }
+            continuation.yield(ThumbnailFrame(sourceID: sourceID, image: image, capturedAt: capturedAt))
+        case .idle(let at):
+            lastSignals[sourceID] = at
+            suspended.remove(sourceID)
+        case .suspended:
+            suspended.insert(sourceID)
+        case .stopped(let reason):
+            stopCapture(of: sourceID)
+            if let reason, !reason.isEmpty { streamStates[sourceID] = .failed(reason) }
+        }
+    }
+
+    static func describe(_ error: Error) -> String {
+        if let error = error as? CaptureError { return error.displayText }
+        return error.localizedDescription
+    }
+}
