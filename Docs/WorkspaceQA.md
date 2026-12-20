@@ -2,6 +2,12 @@
 
 **Question** — Does a named group reduce the work of returning to the correct windows after an interruption?
 
+## Observed on the user's Mac
+
+- **Earlier build, before broad access.** The private picker showed Finder and Chrome individually. In separate runs with either preview active, the next Add a window left “Choosing…” on screen without a visible picker. Stop capture recovered. Clicking the Finder image enlarged its tile. The overview showed colored outlines and selected all four fixtures together. The Kyoto checklist, swap, focus and rotate worked.
+- **Later run with Screen Recording and Accessibility granted.** The user arranged all four fixtures in a 2 × 2 layout and observed their original frames return on restore. The plan read 240 and the revision 216. The user changed Internal from 240 to 216, reverted it and verified External was unchanged. Stack showed four items. Recalling *QA fixtures* preserved the order within the same session.
+- **Still open.** Picking External followed by Internal left the picked window covering the grid until another click. Occluded sources required the Window menu. Opening through the overview icon, restarting and relinking, and a timed native baseline remain unverified. The earlier missing picker and the later foreground issue have different symptoms. Neither establishes a root cause.
+
 ## Setup
 
 Open the four fictional Skybridge Fixtures windows. Keep their locations and sizes the same at the start of every run. Use the signed app and record the OS build, display size, permissions already granted and app revision. Do not change permissions mid-run. Use the private picker unless testing broad access separately.
@@ -24,10 +30,23 @@ Count one action per click, keyboard shortcut, drag, scroll gesture or uninterru
 | --- | --- | --- | --- | --- | --- |
 | Record actions and seconds per phase | | | | | |
 
+## Sequential private picker regression
+
+Use Add a window for every pick, even when broad access is available. Start each pair with no streams. Run External → Internal, Internal → External, Finder → Chrome and Chrome → Finder. Use a disposable folder and a blank browser window. Keep an existing grant unchanged. Record a missing-grant run separately if such a machine is available.
+
+1. Pick the first window. Record picker visibility, time to first picture and whether Skybridge returns to the front without a click.
+2. With the first stream still running, pick the second. Before touching anything, check whether the picker appeared, whether it dismissed, which window is in front, and whether both distinct previews are visible. Count any click needed to uncover the grid as a failure. If one picture is hidden, distinguish an occluded grid from a missing second stream. Change harmless fixture content to check for updates.
+3. Repeat step 2 with system cancellation, then with Skybridge's Cancel control. Dismiss any remaining system picker before retrying. The first preview must survive both cancellations. Retry twice without Stop capture. Check for duplicate tiles or delayed selections.
+4. Leave a request unanswered for 30 seconds. Expect a visible timeout, an enabled Add a window control and no loss of the first preview. Dismiss any old picker and retry. Record if the app stays in a choosing state or needs Stop capture to recover.
+5. Stop capture. Verify all pictures disappear and stay absent until explicitly picked again. Repeat with the incoming source occluded. Record Window menu use separately from selecting through the overview.
+
+| Pair / revision / grants | Picker visible | Both updating | Frontmost after pick | Extra clicks / seconds | Cancel / timeout / retry |
+| --- | --- | --- | --- | --- | --- |
+| One row per run | | | | | |
+
 ## Recovery checks
 
-- With one private preview running, add a second. Cancel and retry twice. The first must remain visible, with no stuck choosing state. Stop capture and check that no pictures return without fresh consent.
 - Close a saved window and open a lookalike. Verify the missing entry cannot silently target its replacement. Relaunch and explicitly relink the group. Confirm saved names alone never start streams.
 - With broad capture or Accessibility unavailable, verify the permission explanation and a usable return path. Record blocked cases separately from successful grants.
 
-**Verified in isolated tests** — Independent selection, three simulated picker streams and named-group identity checks, including relinking after restart. **Pending in this trial** — Live permission paths, actual window movement and restoration, and measured action savings. Synthetic previews do not establish system picker behavior.
+**Verified in isolated tests** — Independent selection, three simulated picker streams and named-group identity checks, including relinking after restart. **Pending in the controlled comparison** — Repeatable live picker recovery, restart and relink, and measured action savings. Synthetic previews do not establish system picker behavior. The user’s successful movement and restoration checks apply to the four fixtures on the tested setup.
