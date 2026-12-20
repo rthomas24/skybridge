@@ -36,9 +36,28 @@ import SwiftUI
         }
     }
 
-    func action(for entry: Entry?, in store: WorkspaceStore) -> String {
-        guard let entry else { return "Save" }
-        return resolve(entry, in: store).count == entry.count ? "Replace" : "Relink"
+    enum Intent {
+        case create, relink(Entry), replace(Entry)
+
+        var title: String {
+            switch self {
+            case .create: return "Save"
+            case .relink: return "Relink"
+            case .replace: return "Replace"
+            }
+        }
+
+        var target: Entry? {
+            switch self {
+            case .create: return nil
+            case .relink(let entry), .replace(let entry): return entry
+            }
+        }
+
+        func needsSelection(_ count: Int) -> Bool {
+            if case .relink(let entry) = self { return count != entry.count }
+            return count == 0
+        }
     }
 
     static func label(_ pending: Source, in store: WorkspaceStore) -> String {
@@ -48,10 +67,13 @@ import SwiftUI
     }
 
     @discardableResult
-    func save(_ title: String, windows: [Source], in store: WorkspaceStore) -> Bool {
+    func save(_ title: String, windows: [Source], in store: WorkspaceStore, intent: Intent = .create) -> Bool {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !windows.isEmpty, Set(windows.map(\.id)).count == windows.count else { return false }
-        let id = matching(name)?.id ?? UUID()
+        let existing = matching(name)
+        guard !intent.needsSelection(windows.count),
+              existing?.id == intent.target?.id, existing?.count == intent.target?.count else { return false }
+        let id = existing?.id ?? UUID()
         var entry = Entry(id: id, name: name, count: windows.count)
         for source in windows {
             guard let binding = source.binding else { return false }
@@ -83,14 +105,14 @@ struct WorkflowMenu: View {
     @State private var library = WorkflowLibrary.shared
     private struct Edit: Identifiable {
         let id = UUID()
-        let title: String
+        let intent: WorkflowLibrary.Intent
         let windows: [Source]
     }
     @State private var editing: Edit?
 
     var body: some View {
         Menu {
-            Button("Save current windows…") { edit("") }.disabled(windows.isEmpty)
+            Button("Save current windows…") { edit(.create) }.disabled(windows.isEmpty)
             if windows.isEmpty { Text("Select windows to save a group.") }
             if !library.entries.isEmpty {
                 Divider()
@@ -100,18 +122,18 @@ struct WorkflowMenu: View {
                         Button(entry.name) {
                             let resolved = library.resolve(entry, in: store)
                             if resolved.count == entry.count { recall(resolved) }
-                            else { edit(entry.name) }
+                            else { edit(.relink(entry)) }
                         }
                     } else {
                         let status = entry.handles.isEmpty ? "Relink" : "\(missing) missing"
-                        Button("\(entry.name) · \(status)…") { edit(entry.name) }
+                        Button("\(entry.name) · \(status)…") { edit(.relink(entry)) }
                     }
                 }
                 Divider()
                 Menu("Manage workspaces") {
                     ForEach(library.entries) { entry in
                         Menu(entry.name) {
-                            Button("\(library.action(for: entry, in: store)) with current windows…") { edit(entry.name) }.disabled(windows.isEmpty)
+                            Button("Replace with current windows…") { edit(.replace(entry)) }.disabled(windows.isEmpty)
                             Button("Remove", role: .destructive) { library.remove(entry.id) }
                         }
                     }
@@ -123,12 +145,12 @@ struct WorkflowMenu: View {
         .fixedSize()
         .sheet(item: $editing) { edit in
             WorkspaceForm(store: store, library: library, pending: edit.windows,
-                          name: edit.title, choose: choose)
+                          intent: edit.intent, choose: choose)
         }
     }
 
-    private func edit(_ title: String) {
-        editing = Edit(title: title, windows: windows)
+    private func edit(_ intent: WorkflowLibrary.Intent) {
+        editing = Edit(intent: intent, windows: windows)
     }
 }
 
@@ -136,25 +158,32 @@ private struct WorkspaceForm: View {
     let store: WorkspaceStore
     let library: WorkflowLibrary
     let pending: [Source]
-    @State var name: String
+    let intent: WorkflowLibrary.Intent
+    @State private var name = ""
     let choose: () -> Void
     @State private var issue: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            let existing = library.matching(trimmed)
-            let action = library.action(for: existing, in: store)
-            Text("\(action) workspace").font(.title2.bold())
-            TextField("Workspace name", text: $name)
-                .textFieldStyle(.roundedBorder).onChange(of: name) { issue = nil }
+            let existing = intent.target
+            let duplicate = existing == nil && library.matching(trimmed) != nil
+            Text("\(intent.title) workspace").font(.title2.bold())
             if let existing {
-                Text("\(existing.name) · \(existing.count) saved · \(library.resolve(existing, in: store).count) available")
-            }
-            if pending.isEmpty {
-                Text("Select the windows you want, then reopen this workspace to link them.")
+                Text(existing.name).font(.headline)
+                Text("\(existing.count) saved · \(library.resolve(existing, in: store).count) available · \(pending.count) selected")
+                if case .relink = intent, intent.needsSelection(pending.count) {
+                    Text("Choose exactly \(existing.count) windows, then reopen this workspace to relink. To change the count, use Manage workspaces.")
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if case .replace = intent {
+                    Text("Replace the saved group of \(existing.count) with the \(pending.count) selected windows?")
+                }
             } else {
-                Text("Use the current group of \(pending.count) windows.")
+                TextField("Workspace name", text: $name)
+                    .textFieldStyle(.roundedBorder).onChange(of: name) { issue = nil }
+                if duplicate { Text("Name already in use. Use Manage workspaces to replace it.").foregroundStyle(.orange) }
+            }
+            if !pending.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(pending.enumerated()), id: \.element.id) { index, source in
@@ -176,19 +205,20 @@ private struct WorkspaceForm: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                if pending.isEmpty {
+                if existing != nil || pending.isEmpty {
                     Button("Choose windows") { dismiss(); choose() }
-                } else {
-                    Button(action) {
-                        if library.save(trimmed, windows: pending, in: store) {
+                }
+                if !intent.needsSelection(pending.count) {
+                    Button(intent.title) {
+                        if library.save(trimmed, windows: pending, in: store, intent: intent) {
                             dismiss()
                         } else { issue = "A window changed. Select the group again." }
-                    }.disabled(trimmed.isEmpty || trimmed.count > 60)
+                    }.disabled(duplicate || trimmed.isEmpty || trimmed.count > 60)
                 }
             }
         }
         .frame(width: 390).padding(24)
     }
 
-    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmed: String { intent.target?.name ?? name.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
