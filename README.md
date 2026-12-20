@@ -44,3 +44,49 @@ feature's `install(into:)` and hosts its views.
    be opted in; imagery lives in memory only and is purged on stop, lock and sleep.
 5. **The status strip has exactly four states** and "active" is reachable only through
    `StatusState.active(target:evidence:now:)`. Unknown is a valid answer.
+
+## Try the comparison workflow
+
+Build the app and the separate [fictional fixtures](probes/Fixtures.swift) on macOS.
+The fixture script checks that four windows can be created off screen. Launching
+the fixtures opens two changing references and two disposable drafts. No trial
+data is collected or uploaded by the fixtures.
+
+    scripts/make-app.sh
+    scripts/make-fixtures.sh
+    open dist/SkybridgeFixtures.app
+    open dist/Skybridge.app
+
+1. In **Map**, create a Launch task. Use **Pick a window** for Signed plan and
+   Budget revision 3. Assign them and Launch — Internal to the task. Give each
+   a distinct alias after checking which window it is. Leave External unchanged.
+2. Press ⌘K and enter `compare LP LR`, substituting the actual source callsigns.
+   Capture the relevant regions and label them with page and row. Pause one
+   counter and check that a saved lens keeps its original capture time.
+3. Open the task by its callsign. Set Internal as the intended target. Add steps
+   for comparison, replacement and readback. Choose **Float Work** and bring the
+   draft forward. Position the panel so the draft and references are visible.
+   The panel cannot take keyboard focus. Skybridge never types into the draft.
+4. Check that 216 is 24 fewer than 240, a 10% decrease. Test interruption by
+   focusing Find or opening the blocking sheet. A stale or uncertain target
+   must never be treated as safe to edit. Recheck the exact draft and selection
+   before manually replacing the number. Read back the result and record what
+   you actually observed. Fixture edits are disposable.
+5. Use ⌘⇧H to hide pictures, or ⌘⇧. to stop Skybridge capture and purge them.
+   Neither stops another screen share. Reopening the app requires fresh pixel
+   consent. The workspace JSON retains aliases, plan text, locator labels and
+   title comparison hashes. Treat it as private. Hashes can reveal guessable
+   titles. They never authorize capture.
+
+## Validation status
+
+The automated tests cover simulated platform failures and a cross-feature
+workflow. The local app build uses an available signing identity. Check the
+signature before distribution. The build script does not notarize the app.
+
+Run [the still-image trials](mockups/README.md) and the
+[platform matrix](<research_notes/Skybridge macOS agent workspace research/Trials.md>)
+separately. Record results privately for each OS and grant configuration. Include
+failures, setup time, time to verified completion, focus errors and disclosures.
+The 20% improvement target remains unmeasured. Layout takeover, delegated
+control and Windows remain outside this macOS pilot pending the plan's gates.
