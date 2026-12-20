@@ -364,6 +364,10 @@ public final class WorkspaceStore {
     /// Ends every stream and clears every cached frame. Also called on lock and revocation.
     public func stopCaptureAndPurge() {
         services.capture?.stopAllCapture()
+        // A later group preview must never revive a previously stopped group.
+        for i in sources.indices where sources[i].pixelConsent == .pixelsAllowed {
+            sources[i].pixelConsent = .aliasOnly
+        }
         services.imageHolders.forEach { $0.purgeAll() }
         sourcesHidden = true
         enlargedSourceID = nil

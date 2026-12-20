@@ -432,6 +432,8 @@ import Testing
         let source = world.addSource()
         let excerpt = try await world.service.addLens(of: source.id, locator: SourceLocator(region: region, userLabel: "p. 6"))
         world.store.stopCaptureAndPurge()
+        #expect(world.store.source(source.id)?.pixelConsent == .aliasOnly)
+        world.store.setPixelConsent(.pixelsAllowed, for: source.id)
 
         world.capture.capturedAt = excerpt.capturedAt.addingTimeInterval(30)
         #expect(await world.service.recapture(excerpt.id) == .needsRegionSelection)

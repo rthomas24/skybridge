@@ -243,10 +243,15 @@ import Testing
         #expect(h.backend.startRequests.count == started)
         for source in h.store.sources { #expect(h.capture.refusal(for: source) == .captureStopped) }
 
-        // Only an explicit resume starts capture again.
+        // Resume alone cannot re-share a previous group.
         h.model.resumeCapture()
         await h.settle()
-        #expect(h.backend.startRequests.count == started + 3)
+        #expect(h.backend.startRequests.count == started)
+        let chosen = h.store.sources[0]
+        h.model.allowPixels(for: chosen.id)
+        await h.settle()
+        #expect(h.backend.startRequests.count == started + 1)
+        #expect(h.store.sources.dropFirst().allSatisfy { $0.pixelConsent == .aliasOnly })
     }
 
     @Test func aWindowThatClosesLosesItsStreamAndPicture() async {

@@ -15,32 +15,26 @@ struct SkybridgeApp: App {
             RootView(store: store)
                 .frame(minWidth: 900, minHeight: 600)
         }
-        .defaultSize(width: 1360, height: 860)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1200, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {}
-            CommandMenu("Workspace") {
-                ForEach(Array(WorkspaceView.allCases.enumerated()), id: \.element) { index, view in
-                    Button(view.title) {
-                        run(.show(view), control: "menu.\(view.rawValue)")
-                    }
-                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
-                }
-                Divider()
-                Button("Back") { run(.back, control: "menu.back") }
-                    .keyboardShortcut("[", modifiers: .command)
-                Button("Recheck Target") { run(.recheckTarget, control: "menu.recheck") }
-                    .keyboardShortcut("r", modifiers: .command)
-                Divider()
-                Button("Hide Sources") { run(.hideSources, control: "menu.hide") }
-                    .keyboardShortcut("h", modifiers: [.command, .shift])
-                Button("Stop Skybridge Capture") { run(.stopCapture, control: "menu.stop") }
+            CommandMenu("Desktop") {
+                Button("Show Skybridge") { DesktopSession.shared.show() }
+                    .keyboardShortcut("0")
+                Button("Restore windows") { DesktopSession.shared.restore() }
+                    .disabled(!DesktopSession.shared.arranged)
+                Button("Return to Mac") { DesktopSession.shared.exit() }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
             }
         }
-    }
-
-    private func run(_ command: Command, control: String) {
-        Task { await store.perform(command, origin: .chrome(control: control)) }
+        MenuBarExtra("Skybridge", systemImage: "square.grid.2x2.fill") {
+            Button("Show Skybridge") { DesktopSession.shared.show() }
+            Button("Restore windows") { DesktopSession.shared.restore() }
+                .disabled(!DesktopSession.shared.arranged)
+            Button("Return to Mac and stop capture") { DesktopSession.shared.exit() }
+            Button("Quit Skybridge") { NSApp.terminate(nil) }
+        }
     }
 }
 
@@ -91,7 +85,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         })
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        DesktopSession.shared.show()
+        return true
+    }
+
+    func applicationDidUnhide(_ notification: Notification) {
+        DesktopSession.shared.show()
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        if NSApp.isActive && !DesktopSession.shared.arranged { DesktopSession.shared.show() }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        DesktopSession.shared.restore()
+        DesktopSession.shared.leave()
         AppDelegate.store?.stopCaptureAndPurge()
         try? AppDelegate.store?.save()
     }
