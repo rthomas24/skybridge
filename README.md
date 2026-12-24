@@ -7,6 +7,8 @@
 <p align="center"><strong>A harness for Skydive on macOS.</strong><br>
 Every open window, live, on one screen, with one clear place to act.</p>
 
+![Skybridge showing live previews of every open window](Docs/media/hero.jpg)
+
 Skydive, the ChatGPT mode that sees and controls your Mac, works from what is on
 your screen. Skybridge is the harness around it. It fills one display with a live
 picture of every open window, so you and Skydive look at the whole desk at once
@@ -19,7 +21,22 @@ Skybridge only arranges what is on screen. Whether Skydive works faster with
 Skybridge has not been measured yet. It is also useful by itself as a live
 overview of a busy Mac.
 
+![From a crowded desk to the live grid, into one window and back](Docs/media/demo.gif)
+
+The apps and data in these pictures are fictional. They were made for the
+captures and are not part of this repository, and the browser shown is a
+fictional stand-in for Chrome. Full-size clips:
+[overview](Docs/media/skybridge-hero.mp4),
+[live previews](Docs/media/skybridge-live-previews.mp4),
+[Stack and tabs](Docs/media/skybridge-stack-tabs.mp4),
+[Arrange windows](Docs/media/skybridge-arrange.mp4).
+
 ## What it does
+
+| A normal desk: most windows are covered | The same windows in Skybridge, all visible and live |
+|---|---|
+| ![A desk of overlapping windows](Docs/media/before.jpg) | ![The same windows in Skybridge](Docs/media/hero.jpg) |
+
 
 - **Live previews by default.** Open Skybridge and every window on your Mac
   appears as a live, read-only picture. There is nothing to select first.
@@ -38,6 +55,28 @@ overview of a busy Mac.
 - **Workspaces.** Save a named group of windows and recall it later.
 - **Backgrounds.** Choose Sunset, Ocean, Aurora or Graphite on the first-open
   screen or from the Desktop menu.
+
+### Stack and browser tabs
+
+Stack floats beside the window you are working in. Each cell is live, and the
+browser's tabs are listed underneath.
+
+![Stack beside a working window, with the tab list](Docs/media/stack.jpg)
+
+One click on a tab in the grid or in Stack selects it and brings its window
+forward.
+
+![A browser tab opened in one click](Docs/media/tabs.jpg)
+
+### Arrange windows
+
+Two to six real windows placed side by side, with a control to put them back.
+
+![Six windows arranged side by side](Docs/media/arrange.jpg)
+
+### First open
+
+![The first-open screen with the two permissions](Docs/media/welcome.jpg)
 
 ## Run
 
