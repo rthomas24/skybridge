@@ -82,28 +82,30 @@ import Testing
         #expect(StatusItemClick.action(rightButton: false, control: false) == .enter)
         #expect(StatusItemClick.action(rightButton: true, control: false) == .menu)
         #expect(StatusItemClick.action(rightButton: false, control: true) == .menu)
+        // The same click turns it off again, and the menu never toggles.
+        #expect(StatusItemClick.action(rightButton: false, control: false, showing: true) == .leave)
+        #expect(StatusItemClick.action(rightButton: true, control: false, showing: true) == .menu)
     }
 
-    @Test func firstOpenScreenExplainsBothPermissionsInPlainWords() {
-        for topic in [PermissionCopy.screen, PermissionCopy.control] {
-            #expect(!topic.allows.isEmpty && !topic.usedFor.isEmpty && !topic.never.isEmpty)
-            #expect(!topic.without.isEmpty)
-        }
-        #expect(PermissionCopy.screen.badge.contains("Needed"))
-        #expect(PermissionCopy.control.badge.contains("Optional"))
-        // Accessibility is named for exactly the features that call it.
-        let uses = PermissionCopy.control.usedFor.joined()
-        #expect(uses.contains("Open") && uses.contains("Arrange windows") && uses.contains("Restore windows"))
-        #expect(PermissionCopy.control.without.contains("Previews") && PermissionCopy.control.without.contains("Stack"))
-        #expect(PermissionCopy.control.never.joined().contains("never types"))
+    @Test func firstOpenScreenIsShortAndNamesWhatEachPermissionIsFor() {
+        #expect(PermissionCopy.screen.badge == "Needed")
+        #expect(PermissionCopy.control.badge.contains("Optional") && PermissionCopy.control.badge.contains("recommended"))
+        // Accessibility is described by the features that call it: Open and Arrange.
+        #expect(PermissionCopy.control.purpose.contains("to the front") && PermissionCopy.control.purpose.contains("arrange"))
+        // The first view stays readable: a headline, one sentence, one line each.
+        func words(_ text: String) -> Int { text.split(separator: " ").count }
+        #expect(words(PermissionCopy.summary) <= 16)
+        #expect(words(PermissionCopy.screen.purpose) <= 18 && words(PermissionCopy.control.purpose) <= 18)
+        #expect(words(PermissionCopy.privacy) <= 12)
+        #expect(PermissionCopy.more.count <= 6 && PermissionCopy.more.allSatisfy { words($0) <= 14 })
     }
 
     @Test func firstOpenScreenSaysWhereDataGoesAndMatchesThePolicy() {
-        let data = PermissionCopy.data.joined(separator: " ")
-        #expect(data.contains("stays on this Mac") && data.contains("no network connections"))
-        #expect(data.contains("password managers"))
-        #expect(data.contains("Skydive"))
-        #expect(PermissionCopy.screen.never.joined().contains("ever saved to disk"))
+        #expect(PermissionCopy.privacy.contains("stays on this Mac"))
+        let more = PermissionCopy.more.joined(separator: " ")
+        #expect(more.contains("nothing saved") && more.contains("never types or clicks"))
+        #expect(more.contains("passwords") && more.contains("Skydive"))
+        #expect(PermissionCopy.detailsURL.absoluteString == "https://github.com/rthomas24/skybridge#permissions-and-privacy")
         // The claims hold only while these stay true.
         #expect(!PrivacyPolicy.default.retainsImagery && !PrivacyPolicy.default.synthesizesInput)
         #expect(Composition.desktopPolicy(.default).excludedBundleIDs.isEmpty)

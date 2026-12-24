@@ -75,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         guard let button = item.button else { return }
         button.image = MenuBarIcon.image()
-        button.toolTip = "Show Skybridge. Right-click for more."
+        button.toolTip = "Click to turn Skybridge on or off. Right-click for more."
         button.target = self
         button.action = #selector(statusItemClicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -84,17 +84,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func statusItemClicked() {
         let event = NSApp.currentEvent
+        let session = DesktopSession.shared
+        // "On" means the full desktop is what the person is looking at. From Stack, an
+        // arrangement or another app, a click brings the desktop back instead.
+        let on = session.presenting && !NSApp.isHidden && NSApp.isActive
+            && session.stackView == nil && !session.arranged
         switch StatusItemClick.action(rightButton: event?.type == .rightMouseUp,
-                                      control: event?.modifierFlags.contains(.control) ?? false) {
+                                      control: event?.modifierFlags.contains(.control) ?? false,
+                                      showing: on) {
         case .enter: enterSkybridge()
+        case .leave: returnToMac()
         case .menu:
             let menu = NSMenu()
             menu.autoenablesItems = false
-            menu.addItem(withTitle: "Show Skybridge", action: #selector(enterSkybridge), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Turn Skybridge on", action: #selector(enterSkybridge), keyEquivalent: "").target = self
             let restore = menu.addItem(withTitle: "Restore windows", action: #selector(restoreWindows), keyEquivalent: "")
             restore.target = self
             restore.isEnabled = DesktopSession.shared.arranged
-            menu.addItem(withTitle: "Return to Mac and stop capture", action: #selector(returnToMac), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Turn Skybridge off and stop capture", action: #selector(returnToMac), keyEquivalent: "").target = self
             menu.addItem(.separator())
             menu.addItem(withTitle: "Quit Skybridge", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
             statusItem?.menu = menu
@@ -197,9 +204,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 enum StatusItemClick: Equatable {
-    case enter, menu
-    static func action(rightButton: Bool, control: Bool) -> Self {
-        rightButton || control ? .menu : .enter
+    case enter, leave, menu
+    /// A plain click is the on/off switch. The menu sits behind right-click or Control-click.
+    static func action(rightButton: Bool, control: Bool, showing: Bool = false) -> Self {
+        if rightButton || control { return .menu }
+        return showing ? .leave : .enter
     }
 }
 
