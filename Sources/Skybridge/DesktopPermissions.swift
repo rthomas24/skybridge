@@ -163,7 +163,7 @@ struct DesktopPermissions: View {
                     .font(.headline)
                 Spacer()
                 Label(guide.access.status(scope), systemImage: allowed ? "checkmark.circle.fill" : "lock.circle")
-                    .foregroundStyle(allowed ? Color.mint : Color.orange)
+                    .foregroundStyle(allowed ? DesktopBackdrop.currentAccent : Color.orange)
             }
             if !allowed {
                 Text(scope.purpose)

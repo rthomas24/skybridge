@@ -197,7 +197,7 @@ struct BrowserTabStrip: View {
             HStack(spacing: 6) {
                 Image(systemName: tab.isSelected ? "circle.fill" : "globe")
                     .font(.system(size: tab.isSelected ? 7 : 11))
-                    .foregroundStyle(tab.isSelected ? Color.mint : .secondary).frame(width: 12)
+                    .foregroundStyle(tab.isSelected ? DesktopBackdrop.currentAccent : .secondary).frame(width: 12)
                 Text(verbatim: String(tab.title.prefix(80))).font(.system(size: 12, weight: .medium))
                     .lineLimit(1).truncationMode(.tail)
                 if compact { Spacer(minLength: 0) }

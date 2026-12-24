@@ -249,7 +249,7 @@ private struct WindowCard: View {
                 Button(action: select) {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 25, weight: .medium))
-                        .foregroundStyle(isSelected ? Color.mint : .white.opacity(0.8))
+                        .foregroundStyle(isSelected ? DesktopBackdrop.currentAccent : .white.opacity(0.8))
                         .frame(width: 42, height: 46).contentShape(Rectangle())
                 }
                 .accessibilityLabel((isSelected ? "Deselect " : "Select ") + name)
@@ -266,7 +266,7 @@ private struct WindowCard: View {
                 edge.fill(.ultraThinMaterial)
             }
         }
-        .overlay(edge.strokeBorder(isSelected ? .mint : .white.opacity(hover ? 0.46 : 0.13), lineWidth: isSelected ? 2 : 1))
+        .overlay(edge.strokeBorder(isSelected ? DesktopBackdrop.currentAccent : .white.opacity(hover ? 0.46 : 0.13), lineWidth: isSelected ? 2 : 1))
         .shadow(color: .black.opacity(hover ? 0.28 : 0.13), radius: hover ? 12 : 5, y: hover ? 7 : 3)
         .scaleEffect(hover && !reduced ? 1.018 : 1)
         .onHover { hover = $0 }

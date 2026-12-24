@@ -59,7 +59,8 @@ struct RootView: View {
         if let item = session.expanded, ids.contains(item) { return [item] }
         return ids
     }
-    private let accent = Color(red: 0.58, green: 0.96, blue: 0.82)
+    @AppStorage(DesktopBackdrop.storageKey) private var backdropChoice = DesktopBackdrop.standard.rawValue
+    private var accent: Color { DesktopBackdrop.stored(backdropChoice).accent }
 
     var body: some View {
         ZStack {
@@ -103,7 +104,7 @@ struct RootView: View {
                 }
                 if !session.awaitingPickerFocus { tools.layoutPriority(1) }
             }
-            .padding(.horizontal, 26).padding(.bottom, 14).padding(.top, 8)
+            .padding(.horizontal, 26).padding(.bottom, 40).padding(.top, 26)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

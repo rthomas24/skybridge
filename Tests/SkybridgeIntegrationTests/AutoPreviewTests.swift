@@ -322,4 +322,15 @@ import Testing
         a[0] = 104
         #expect(!Attention.differs(a, a))
     }
+
+    @Test func everyBackdropHasItsOwnAccentLightEnoughForBlackText() {
+        let accents = DesktopBackdrop.allCases.map(\.accentRGB)
+        #expect(Set(accents.map { "\($0)" }).count == DesktopBackdrop.allCases.count)
+        for value in accents {
+            // Relative luminance, sRGB. Black text on anything above 0.5 passes 7:1.
+            func linear(_ c: Double) -> Double { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+            let luminance = 0.2126 * linear(value.red) + 0.7152 * linear(value.green) + 0.0722 * linear(value.blue)
+            #expect(luminance > 0.5)
+        }
+    }
 }
