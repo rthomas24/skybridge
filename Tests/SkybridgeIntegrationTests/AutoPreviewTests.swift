@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SkybridgeCore
 import Testing
@@ -65,15 +66,10 @@ import Testing
         #expect(auto.additions(in: all, privacy: .default, processes: [10]) == all)
     }
 
-    @Test func theLimitKeepsShownWindowsAndReportsTheRest() {
-        var all = windows(15)
-        all[14].pixelConsent = .pixelsAllowed
-        let auto = AutoPreview()
-        let wanted = auto.wanted(in: all, privacy: .default, processes: [10])
-        #expect(wanted.count == AutoPreview.limit)
-        #expect(wanted.first == all[14])
-        #expect(auto.additions(in: all, privacy: .default, processes: [10]).count == AutoPreview.limit - 1)
-        #expect(auto.overflow(in: all, privacy: .default, processes: [10]) == 3)
+    @Test func thereIsNoCapOnHowManyWindowsPreview() {
+        let all = windows(40)
+        #expect(AutoPreview().additions(in: all, privacy: .default, processes: [10]).count == 40)
+        #expect(DesktopLayout.frames(count: 40, in: CGSize(width: 1460, height: 760), focus: false).count == 40)
     }
 
     @Test func alreadyShownWindowsNeedNothingMore() {
@@ -88,10 +84,29 @@ import Testing
         #expect(StatusItemClick.action(rightButton: false, control: true) == .menu)
     }
 
-    @Test func firstOpenScreenNamesThePermissionAndThePrivacyLimits() {
-        #expect(WelcomeAccess.headline.contains("live previews"))
-        #expect(WelcomeAccess.summary.contains("permission"))
-        #expect(WelcomeAccess.privacyNote.contains("never saved"))
+    @Test func firstOpenScreenExplainsBothPermissionsInPlainWords() {
+        for topic in [PermissionCopy.screen, PermissionCopy.control] {
+            #expect(!topic.allows.isEmpty && !topic.usedFor.isEmpty && !topic.never.isEmpty)
+            #expect(!topic.without.isEmpty)
+        }
+        #expect(PermissionCopy.screen.badge.contains("Needed"))
+        #expect(PermissionCopy.control.badge.contains("Optional"))
+        // Accessibility is named for exactly the features that call it.
+        let uses = PermissionCopy.control.usedFor.joined()
+        #expect(uses.contains("Open") && uses.contains("Arrange windows") && uses.contains("Restore windows"))
+        #expect(PermissionCopy.control.without.contains("Previews") && PermissionCopy.control.without.contains("Stack"))
+        #expect(PermissionCopy.control.never.joined().contains("never types"))
+    }
+
+    @Test func firstOpenScreenSaysWhereDataGoesAndMatchesThePolicy() {
+        let data = PermissionCopy.data.joined(separator: " ")
+        #expect(data.contains("stays on this Mac") && data.contains("no network connections"))
+        #expect(data.contains("password managers"))
+        #expect(data.contains("Skydive"))
+        #expect(PermissionCopy.screen.never.joined().contains("ever saved to disk"))
+        // The claims hold only while these stay true.
+        #expect(!PrivacyPolicy.default.retainsImagery && !PrivacyPolicy.default.synthesizesInput)
+        #expect(Composition.desktopPolicy(.default).excludedBundleIDs.isEmpty)
     }
 
     @Test func stackCellsFillWhateverSizeTheStackIsGiven() {
@@ -127,5 +142,16 @@ import Testing
         #expect(size.height <= 900 - 28 && size.width == 300)
         #expect(SourceStack.initialSize(count: 2, available: CGSize(width: 1512, height: 900)).height < 400)
         #expect(SourceStack.refreshInterval <= 0.25)
+    }
+
+    @Test func menuBarMarkIsATemplateAndTheAppIconShipsInTheRepository() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+        let bundle = try #require(Bundle(url: root) ?? Bundle(path: root.path))
+        let mark = try #require(MenuBarIcon.image(in: bundle))
+        #expect(mark.isTemplate)
+        #expect(mark.size == NSSize(width: 20, height: 18))
+        #expect(mark.representations.count >= 2)
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Skybridge.icns").path))
     }
 }

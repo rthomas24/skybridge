@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         guard let button = item.button else { return }
-        button.image = NSImage(systemSymbolName: "square.grid.2x2.fill", accessibilityDescription: "Skybridge")
+        button.image = MenuBarIcon.image()
         button.toolTip = "Show Skybridge. Right-click for more."
         button.target = self
         button.action = #selector(statusItemClicked)
@@ -200,5 +200,21 @@ enum StatusItemClick: Equatable {
     case enter, menu
     static func action(rightButton: Bool, control: Bool) -> Self {
         rightButton || control ? .menu : .enter
+    }
+}
+
+/// The monochrome menu bar mark. A template image, so macOS tints it for light and dark
+/// menu bars. Falls back to a system symbol when run outside the app bundle.
+enum MenuBarIcon {
+    static let resource = "SkybridgeTemplate"
+
+    static func image(in bundle: Bundle = .main) -> NSImage? {
+        if let mark = bundle.image(forResource: resource) {
+            mark.isTemplate = true
+            mark.size = NSSize(width: 20, height: 18)
+            mark.accessibilityDescription = "Skybridge"
+            return mark
+        }
+        return NSImage(systemSymbolName: "square.grid.2x2.fill", accessibilityDescription: "Skybridge")
     }
 }

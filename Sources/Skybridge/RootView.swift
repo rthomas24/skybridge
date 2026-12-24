@@ -440,7 +440,7 @@ struct RootView: View {
             Label(picking ? "Cancel picker" : "Add a window", systemImage: picking ? "xmark" : "plus")
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(.black)
                 .padding(.horizontal, 18).padding(.vertical, 12).background(accent, in: Capsule())
-        }.disabled(busy || (!picking && shared.count >= 12))
+        }.disabled(busy || (!picking && map.capture.mode != .fullMap && shared.count >= 12))
         .help("Choose one window privately with the macOS picker")
     }
 
@@ -454,8 +454,7 @@ struct RootView: View {
                 if !selected.isEmpty {
                     Button(busy ? "Starting…" : "Preview selected (\(selected.count))") {
                         previewSelected()
-                    }.disabled(busy || picking || Set((selected + shared).map(\.id)).count > 12)
-                    if Set((selected + shared).map(\.id)).count > 12 { Text("12 preview limit").foregroundStyle(.secondary) }
+                    }.disabled(busy || picking)
                     Button("Clear") { selection = WindowGroupSelection() }
                 }
             } else if session.expanded != nil {
@@ -496,10 +495,6 @@ struct RootView: View {
                     auto.start()
                     Task { await autoPreview() }
                 }.disabled(busy || picking)
-            }
-            if !session.demo && !browsing,
-               case let extra = auto.overflow(in: store.sources, privacy: store.privacy, processes: processes), extra > 0 {
-                Text("\(extra) more in All windows").foregroundStyle(.secondary)
             }
             if session.arranged {
                 Button("Restore windows") { session.restore() }
