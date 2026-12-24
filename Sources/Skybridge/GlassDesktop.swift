@@ -1,32 +1,27 @@
 import AppKit
 import SwiftUI
 
-private struct BehindDesktop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let glass = NSVisualEffectView()
-        glass.blendingMode = .behindWindow
-        glass.material = .sidebar
-        glass.state = .active
-        return glass
-    }
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+/// The desktop backdrop: deep blue through purple to coral, with a warm glow lower
+/// right and a cool one upper left. Opaque, so the real desktop never shows through.
+enum DesktopBackdrop {
+    static let stops: [(red: Double, green: Double, blue: Double)] = [
+        (0.07, 0.10, 0.28), (0.30, 0.16, 0.50), (0.95, 0.48, 0.36),
+    ]
+    static var colors: [Color] { stops.map { Color(red: $0.red, green: $0.green, blue: $0.blue) } }
+    static let warmGlow = Color(red: 1, green: 0.80, blue: 0.45)
+    static let coolGlow = Color(red: 0.20, green: 0.75, blue: 0.90)
 }
 
 struct GlassDesktop: View {
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceTransparency) private var plain
     var body: some View {
         ZStack {
-            if opaque {
-                Color(red: 0.09, green: 0.13, blue: 0.23)
-            } else {
-                BehindDesktop()
-                Color(red: 0.035, green: 0.075, blue: 0.15).opacity(0.43)
-                RadialGradient(colors: [.indigo.opacity(0.65), .blue.opacity(0.17), .clear],
-                               center: .topTrailing, startRadius: 10, endRadius: 1100)
-                RadialGradient(colors: [.cyan.opacity(0.42), .teal.opacity(0.15), .clear],
-                               center: .bottomLeading, startRadius: 10, endRadius: 930)
-                RadialGradient(colors: [.purple.opacity(0.28), .clear],
-                               center: UnitPoint(x: 0.67, y: 1.13), startRadius: 0, endRadius: 700)
+            LinearGradient(colors: DesktopBackdrop.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            if !plain {
+                Circle().fill(DesktopBackdrop.warmGlow.opacity(0.55)).frame(width: 700, height: 700)
+                    .blur(radius: 120).offset(x: 420, y: 260)
+                Circle().fill(DesktopBackdrop.coolGlow.opacity(0.40)).frame(width: 600, height: 600)
+                    .blur(radius: 140).offset(x: -480, y: -220)
             }
         }.ignoresSafeArea().allowsHitTesting(false)
     }

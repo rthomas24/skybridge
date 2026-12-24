@@ -156,4 +156,12 @@ import Testing
         #expect(mark.representations.count >= 2)
         #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Skybridge.icns").path))
     }
+
+    @Test func backdropRunsFromDeepBlueThroughPurpleToCoral() {
+        let stops = DesktopBackdrop.stops
+        #expect(stops.count == 3)
+        #expect(stops[0].blue > stops[0].red && stops[0].blue < 0.35)
+        #expect(stops[1].blue > stops[1].red && stops[1].red > stops[1].green)
+        #expect(stops[2].red > 0.9 && stops[2].red > stops[2].green && stops[2].green > stops[2].blue)
+    }
 }
