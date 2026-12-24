@@ -14,6 +14,9 @@ final class DesktopSession {
     var expanded: String?
     var stackView: SourceStack?
     var presenting: Bool { original != nil }
+    /// True from lock, sleep or a user switch until the person is back. Previews that
+    /// start by default must not start while nobody is looking.
+    var screenAway = false
     private var original: NSApplication.PresentationOptions?
 
     func install(_ window: NSWindow) {
@@ -112,9 +115,12 @@ final class DesktopSession {
         }
     }
 
+    @ObservationIgnored private var stackFrame: CGRect?
+
     func show() {
         awaitingPickerFocus = false
         pickerReturn?.cancel()
+        if stackView != nil, let window { stackFrame = window.frame }
         stackView = nil
         window?.level = .normal
         window?.isMovableByWindowBackground = false
@@ -143,14 +149,19 @@ final class DesktopSession {
         guard let screen, !arranged else { return }
         let bounds = screen.visibleFrame
         if let stack, let window {
-            let previous = stackView == nil ? nil : window.frame.origin
+            // Keep the size and place the person gave the Stack, for the whole session.
+            if stackView != nil { stackFrame = window.frame }
             stackView = stack
             window.level = .floating
             window.isMovable = true
             window.isMovableByWindowBackground = true
-            let height = CGFloat(54 + min(5, stack.sources.count) * 62)
-            let origin = previous ?? CGPoint(x: bounds.maxX - 292, y: bounds.maxY - height - 14)
-            window.setFrame(CGRect(origin: origin, size: CGSize(width: 280, height: height)), display: true)
+            window.styleMask.insert(.resizable)
+            window.minSize = SourceStack.minimumSize
+            let size = SourceStack.initialSize(count: stack.members.count, available: bounds.size)
+            let frame = stackFrame.flatMap { $0.intersects(bounds) ? $0 : nil }
+                ?? CGRect(origin: CGPoint(x: bounds.maxX - size.width - 12, y: bounds.maxY - size.height - 14), size: size)
+            window.setFrame(frame, display: true)
+            stackFrame = frame
             window.orderFrontRegardless()
             return
         }

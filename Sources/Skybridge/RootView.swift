@@ -21,6 +21,12 @@ struct RootView: View {
     @State private var opening: UUID?
     @State private var selection = WindowGroupSelection()
     @State private var shelf = false
+    @State private var auto = AutoPreview()
+    @State private var skippedSetup = false
+    private var needsSetup: Bool {
+        !session.demo && !access.screenRecording && !skippedSetup && shared.isEmpty
+    }
+    private var processes: Set<Int32> { Set(apps.map(\.processIdentifier)) }
     private var browsing: Bool { !session.demo && (live.isEmpty || shelf) }
     private var selected: [Source] { selection.resolve(in: store.sources, privacy: store.privacy) }
     @State private var dragging: String?
@@ -72,7 +78,9 @@ struct RootView: View {
                         Button("Dismiss") { session.issue = nil; map.notice = nil }
                     }.padding(8).background(.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
                 }
-                if browsing {
+                if needsSetup {
+                    WelcomeAccess(skip: { skippedSetup = true }, demo: { session.demo = true })
+                } else if browsing {
                     AppShelf(apps: apps, sources: store.sources, selection: $selection,
                              store: store, map: map, open: openWindow).disabled(busy)
                 } else {
@@ -97,6 +105,7 @@ struct RootView: View {
             access = DesktopAccess.check()
             session.finishPickerActivation()
             if session.presenting { stacked = false }
+            Task { await autoPreview() }
         }
         .onChange(of: store.sourcesHidden) {
             if store.sourcesHidden { session.expanded = nil }
@@ -110,15 +119,51 @@ struct RootView: View {
         }
         .task {
             map.capture.settings = ThumbnailSettings(maxPixelSize: CGSize(width: 1280, height: 800), framesPerSecond: 4)
+            var tick = 0
             while !Task.isCancelled {
+                // Notice a new grant quickly; list windows at the slower rate.
+                DesktopAccessGuide.shared.refresh()
+                let current = DesktopAccess.check()
+                if current != access { access = current }
+                defer { tick += 1 }
+                guard tick % 2 == 0 || (current.screenRecording && shared.isEmpty && !auto.paused) else {
+                    try? await Task.sleep(for: .seconds(2))
+                    continue
+                }
                 apps = NSWorkspace.shared.runningApplications.filter {
                     $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier &&
                         !store.privacy.isExcluded(bundleID: $0.bundleIdentifier)
                 }.sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
                 if (!session.demo || !shared.isEmpty) && !picking { await map.refresh() }
-                try? await Task.sleep(for: .seconds(4))
+                await autoPreview()
+                try? await Task.sleep(for: .seconds(2))
             }
         }
+    }
+
+    /// Previews are on by default: every eligible window joins without a click once
+    /// Screen Recording is allowed. Never runs while hidden, stopped or mid-pick.
+    private func autoPreview() async {
+        guard !session.demo, !busy, !picking, !session.arranged, !recalling,
+              session.presenting, session.stackView == nil, !NSApp.isHidden, !session.screenAway,
+              DesktopAccess.check().screenRecording else { return }
+        let additions = auto.additions(in: store.sources, privacy: store.privacy, processes: processes)
+        guard !additions.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        await map.enableFullMap()
+        guard map.capture.mode == .fullMap, !map.capture.isStopped, map.notice == nil,
+              session.presenting, !auto.paused, !session.screenAway else { return }
+        // A window that changed while access was checked simply waits for the next pass.
+        let windows = additions.compactMap { then in
+            store.source(then.id).flatMap { now in
+                now.binding == then.binding && !store.privacy.isExcluded(now) ? now : nil
+            }
+        }
+        guard !windows.isEmpty else { return }
+        for window in windows { store.setPixelConsent(.pixelsAllowed, for: window.id) }
+        map.showSources()
+        map.storeChanged()
     }
 
     private func previewSelected() {
@@ -178,7 +223,8 @@ struct RootView: View {
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == binding.processID
             if front || stacked {
                 let panel = stacked ? SourceStack(store: store, map: map, sources: ordered,
-                    current: feedback.isConfirmed ? source.id : nil, open: openWindow, back: {
+                    current: feedback.isConfirmed ? source.id : nil, includesNewWindows: group == nil,
+                    open: openWindow, back: {
                         opening = nil
                         stacked = false
                         session.show()
@@ -332,7 +378,7 @@ struct RootView: View {
                 Button { openWindow(source) } label: {
                     Label("Open", systemImage: "arrow.up.forward.app")
                 }.help("Switch to the real app to interact")
-                Button { map.revokePixels(for: source.id); session.expanded = nil } label: {
+                Button { auto.dismiss(source.id); map.revokePixels(for: source.id); session.expanded = nil } label: {
                     Image(systemName: "xmark.circle")
                 }.help("Remove and stop capturing this window")
             }
@@ -402,7 +448,7 @@ struct RootView: View {
         HStack(spacing: 18) {
             if browsing {
                 if !live.isEmpty { Button("Back to previews") { shelf = false } }
-                if selected.isEmpty {
+                if selected.isEmpty && !needsSetup {
                     Text("Check windows to preview or arrange them").foregroundStyle(.secondary)
                 }
                 if !selected.isEmpty {
@@ -444,7 +490,16 @@ struct RootView: View {
                     }
                 }
                 if !session.demo && !browsing { Button("All windows") { shelf = true } }
-                Button("Stop capture") { store.stopDesktopPreviews(); group = nil; session.expanded = nil }
+                Button("Stop capture") { auto.stop(); store.stopDesktopPreviews(); group = nil; session.expanded = nil }
+            } else if auto.paused && !session.demo && access.screenRecording {
+                Button("Start live previews") {
+                    auto.start()
+                    Task { await autoPreview() }
+                }.disabled(busy || picking)
+            }
+            if !session.demo && !browsing,
+               case let extra = auto.overflow(in: store.sources, privacy: store.privacy, processes: processes), extra > 0 {
+                Text("\(extra) more in All windows").foregroundStyle(.secondary)
             }
             if session.arranged {
                 Button("Restore windows") { session.restore() }

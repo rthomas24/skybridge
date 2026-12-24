@@ -1,0 +1,131 @@
+import Foundation
+import SkybridgeCore
+import Testing
+@testable import Skybridge
+
+@MainActor @Suite struct AutoPreviewTests {
+    private func windows(_ count: Int, bundle: String = "example.editor", pid: Int32 = 10,
+                         firstID: UInt32 = 1, policy: PrivacyPolicy = .default) -> [Source] {
+        let store = WorkspaceStore()
+        store.privacy = policy
+        return (0..<count).map { index in
+            var source = store.addSource(from: DiscoveredWindow(
+                binding: WindowBinding(processID: pid, windowID: firstID + UInt32(index)),
+                appName: "Editor", bundleID: bundle, title: UntrustedText("Draft \(index)")))
+            source.availability = .available
+            return source
+        }
+    }
+
+    @Test func everyAvailableWindowJoinsWithoutAClick() {
+        let all = windows(4)
+        let auto = AutoPreview()
+        #expect(auto.additions(in: all, privacy: .default, processes: [10]) == all)
+    }
+
+    @Test func appsOnTheExclusionListAndUnknownProcessesNeverJoin() {
+        let secret = windows(2, bundle: "com.1password.1password", pid: 20, firstID: 50)
+        let background = windows(1, bundle: "example.helper", pid: 30, firstID: 70)
+        let normal = windows(2)
+        let auto = AutoPreview()
+        #expect(auto.additions(in: secret + background + normal, privacy: .default, processes: [10, 20]) == normal)
+    }
+
+    @Test func theDesktopIncludesSensitiveAppsByDefault() {
+        let policy = Composition.desktopPolicy(.default)
+        #expect(policy.excludedBundleIDs.isEmpty)
+        let secret = windows(2, bundle: "com.1password.1password", pid: 20, firstID: 50, policy: policy)
+        #expect(AutoPreview().additions(in: secret, privacy: policy, processes: [20]) == secret)
+        #expect(!policy.retainsImagery)
+    }
+
+    @Test func unavailableOrUnboundWindowsWait() {
+        var all = windows(3)
+        all[0].availability = .disconnected
+        all[1].binding = nil
+        #expect(AutoPreview().additions(in: all, privacy: .default, processes: [10]) == [all[2]])
+    }
+
+    @Test func stopHoldsUntilThePersonStartsAgain() {
+        let all = windows(3)
+        var auto = AutoPreview()
+        auto.stop()
+        #expect(auto.additions(in: all, privacy: .default, processes: [10]).isEmpty)
+        auto.start()
+        #expect(auto.additions(in: all, privacy: .default, processes: [10]).count == 3)
+    }
+
+    @Test func aRemovedWindowStaysOutUntilPreviewsRestart() {
+        let all = windows(3)
+        var auto = AutoPreview()
+        auto.dismiss(all[1].id)
+        #expect(auto.additions(in: all, privacy: .default, processes: [10]) == [all[0], all[2]])
+        auto.stop()
+        auto.start()
+        #expect(auto.additions(in: all, privacy: .default, processes: [10]) == all)
+    }
+
+    @Test func theLimitKeepsShownWindowsAndReportsTheRest() {
+        var all = windows(15)
+        all[14].pixelConsent = .pixelsAllowed
+        let auto = AutoPreview()
+        let wanted = auto.wanted(in: all, privacy: .default, processes: [10])
+        #expect(wanted.count == AutoPreview.limit)
+        #expect(wanted.first == all[14])
+        #expect(auto.additions(in: all, privacy: .default, processes: [10]).count == AutoPreview.limit - 1)
+        #expect(auto.overflow(in: all, privacy: .default, processes: [10]) == 3)
+    }
+
+    @Test func alreadyShownWindowsNeedNothingMore() {
+        var all = windows(2)
+        for i in all.indices { all[i].pixelConsent = .pixelsAllowed }
+        #expect(AutoPreview().additions(in: all, privacy: .default, processes: [10]).isEmpty)
+    }
+
+    @Test func menuBarIconEntersOnAPlainClickAndOffersTheMenuOtherwise() {
+        #expect(StatusItemClick.action(rightButton: false, control: false) == .enter)
+        #expect(StatusItemClick.action(rightButton: true, control: false) == .menu)
+        #expect(StatusItemClick.action(rightButton: false, control: true) == .menu)
+    }
+
+    @Test func firstOpenScreenNamesThePermissionAndThePrivacyLimits() {
+        #expect(WelcomeAccess.headline.contains("live previews"))
+        #expect(WelcomeAccess.summary.contains("permission"))
+        #expect(WelcomeAccess.privacyNote.contains("never saved"))
+    }
+
+    @Test func stackCellsFillWhateverSizeTheStackIsGiven() {
+        for size in [CGSize(width: 300, height: 900), CGSize(width: 900, height: 300), CGSize(width: 640, height: 480)] {
+            for count in 1...12 {
+                let layout = SourceStack.cells(count: count, in: size)
+                #expect(layout.frames.count == count)
+                guard !layout.scrolls else { continue }
+                let union = layout.frames.reduce(CGRect.null) { $0.union($1) }
+                #expect(abs(union.width - size.width) < 1 && abs(union.height - size.height) < 1)
+                for (i, a) in layout.frames.enumerated() {
+                    #expect(a.width > 0 && a.height >= 58)
+                    for b in layout.frames.dropFirst(i + 1) { #expect(!a.intersects(b)) }
+                }
+            }
+        }
+    }
+
+    @Test func stackReflowsWhenItsShapeChanges() {
+        let tall = SourceStack.cells(count: 6, in: CGSize(width: 280, height: 900)).frames
+        let wide = SourceStack.cells(count: 6, in: CGSize(width: 1200, height: 300)).frames
+        #expect(Set(tall.map(\.minX)).count < Set(wide.map(\.minX)).count)
+    }
+
+    @Test func aStackTooSmallForItsWindowsScrolls() {
+        let layout = SourceStack.cells(count: 12, in: CGSize(width: 200, height: 150))
+        #expect(layout.scrolls)
+        #expect(layout.frames.allSatisfy { $0.height >= 58 && $0.width == 200 })
+    }
+
+    @Test func stackOpensInsideTheScreenAndRefreshesFasterThanOnceASecond() {
+        let size = SourceStack.initialSize(count: 10, available: CGSize(width: 1512, height: 900))
+        #expect(size.height <= 900 - 28 && size.width == 300)
+        #expect(SourceStack.initialSize(count: 2, available: CGSize(width: 1512, height: 900)).height < 400)
+        #expect(SourceStack.refreshInterval <= 0.25)
+    }
+}

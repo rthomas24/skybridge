@@ -2,7 +2,7 @@ import Foundation
 
 /// Layout in screen points. The first item owns the large pane in focus mode.
 enum DesktopLayout {
-    static func frames(count: Int, in size: CGSize, focus: Bool) -> [CGRect] {
+    static func frames(count: Int, in size: CGSize, focus: Bool, gap: CGFloat = 14) -> [CGRect] {
         guard count > 0, size.width > 0, size.height > 0 else { return [] }
         if focus && count > 1 {
             let w = floor(size.width * (count > 4 ? 0.51 : 0.62))
@@ -18,7 +18,6 @@ enum DesktopLayout {
         }
         let columns = (1...count).min { cost($0) < cost($1) } ?? 1
         let rows = (count + columns - 1) / columns
-        let gap = CGFloat(14)
         let h = (size.height + gap) / CGFloat(rows)
         return (0..<count).map { index in
             let row = index / columns

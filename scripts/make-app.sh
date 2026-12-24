@@ -45,15 +45,27 @@ PLIST
 
 IDENTITY="${SKYBRIDGE_SIGN_IDENTITY:-}"
 if [ -z "$IDENTITY" ]; then
+    # `security` lists revoked and expired certificates as "valid identities" with a
+    # CSSMERR_ note. Signing with one succeeds but the result fails verification and
+    # will not launch, so skip them.
     IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+        | grep -v 'CSSMERR_' \
         | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) .*/\1/p' | head -1)"
 fi
-if [ -n "$IDENTITY" ]; then
-    codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$APP"
-    echo "Signed with: $IDENTITY"
-else
+sign_ad_hoc() {
     codesign --force --sign - "$APP"
     echo "Signed ad hoc: permission grants will reset on every rebuild."
+}
+if [ -n "$IDENTITY" ]; then
+    if codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$APP" \
+        && codesign --verify --strict "$APP" 2>/dev/null; then
+        echo "Signed with: $IDENTITY"
+    else
+        echo "Identity $IDENTITY did not produce a verifiable signature." >&2
+        sign_ad_hoc
+    fi
+else
+    sign_ad_hoc
 fi
 codesign --verify --strict "$APP"
 echo "Built $APP"
