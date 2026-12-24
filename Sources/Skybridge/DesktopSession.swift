@@ -125,6 +125,8 @@ final class DesktopSession {
         window?.level = .normal
         window?.isMovableByWindowBackground = false
         window?.isMovable = false
+        // Only Stack is resizable. The grid always fills the screen.
+        window?.styleMask.remove(.resizable)
         returnPanel?.close()
         returnPanel = nil
         guard let window, let screen = NSScreen.main ?? window.screen else { return }

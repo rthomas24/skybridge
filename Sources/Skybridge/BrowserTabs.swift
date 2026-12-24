@@ -103,7 +103,11 @@ final class BrowserTabs {
         guard title == tab.title || (title.isEmpty && tab.title == "Untitled tab") else { return false }
         guard AXUIElementPerformAction(element, kAXPressAction as CFString) == .success else { return false }
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-        NSRunningApplication(processIdentifier: tab.processID)?.activate()
+        if let app = NSRunningApplication(processIdentifier: tab.processID) {
+            // Hand the foreground over explicitly; activation is cooperative.
+            NSApp.yieldActivation(to: app)
+            app.activate()
+        }
         return true
     }
 
@@ -201,11 +205,17 @@ struct BrowserTabStrip: View {
             .padding(.horizontal, 10).frame(height: 28)
             .frame(maxWidth: compact ? .infinity : 220, alignment: .leading)
             .background(.white.opacity(tab.isSelected ? 0.2 : 0.09), in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                if Attention.shared.signal(for: tab) != nil {
+                    RoundedRectangle(cornerRadius: 9).strokeBorder(AttentionBar.tint, lineWidth: 2)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("Open this tab in \(tab.appName)")
-        .accessibilityLabel("Open tab \(String(tab.title.prefix(80))) in \(tab.appName)")
+        .accessibilityLabel((Attention.shared.signal(for: tab) != nil ? "Needs attention: " : "")
+                            + "Open tab \(String(tab.title.prefix(80))) in \(tab.appName)")
         .accessibilityAddTraits(tab.isSelected ? .isSelected : [])
     }
 }

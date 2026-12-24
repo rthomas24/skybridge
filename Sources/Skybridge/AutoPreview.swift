@@ -61,6 +61,7 @@ enum PermissionCopy {
         "They are cleared when you stop, lock your Mac or quit.",
         "Every window is shown, including passwords or messages that are on screen.",
         "Skybridge never types or clicks for you.",
+        "It can flag a window that may need you, from badges, counts and activity.",
         "Screen sharing, and assistants like Skydive, can see the previews too.",
         "Only your settings and workspace names are saved, on this Mac.",
         "You can turn either permission off in System Settings.",
