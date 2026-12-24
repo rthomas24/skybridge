@@ -1,54 +1,140 @@
-# Skybridge
+<p align="center">
+  <img src="Docs/media/icon.png" width="112" alt="Skybridge icon">
+</p>
 
-A switchable desktop for macOS 14 and later. Skybridge fills one display on the
-current Space. It can gather several windows into one view and put real, editable
-windows side by side. Finder, Mission Control and your other Spaces remain available.
+<h1 align="center">Skybridge</h1>
+
+<p align="center"><strong>A harness for Skydive on macOS.</strong><br>
+Every open window, live, on one screen, with one clear place to act.</p>
+
+Skydive, the ChatGPT mode that sees and controls your Mac, works from what is on
+your screen. Skybridge is the harness around it. It fills one display with a live
+picture of every open window, so you and Skydive look at the whole desk at once
+instead of whichever window happens to be on top. When it is time to act, one
+click opens the real window, and the acting happens there.
+
+Skybridge is an independent project. It is not made by, affiliated with or
+endorsed by OpenAI. Skydive offers no API, so nothing here talks to it directly:
+Skybridge only arranges what is on screen. Whether Skydive works faster with
+Skybridge has not been measured yet. It is also useful by itself as a live
+overview of a busy Mac.
+
+## What it does
+
+- **Live previews by default.** Open Skybridge and every window on your Mac
+  appears as a live, read-only picture. There is nothing to select first.
+- **On and off from the menu bar.** Click the Skybridge icon in the menu bar to
+  enter, and click it again to go back to your Mac. Right-click for more commands.
+- **Open the real thing.** Previews never take input. Click one, or its **Open**
+  button, to bring the real window forward and work there.
+- **Stack.** Keep the group in a small floating window beside the app you are
+  working in. Its previews stay live, and they grow and reflow as you resize it.
+- **Compare and arrange.** Enlarge one preview, drag title bars to swap places, or
+  use **Focus left**, **Rotate** and **Equal grid**. **Arrange windows** places two
+  to six real windows side by side, and **Restore windows** puts them back.
+- **Browser tabs.** Every open Chrome tab is listed by title, in the grid and in
+  Stack. One click selects the tab and brings its window forward, with no need to
+  open Chrome first and then find the tab.
+- **Workspaces.** Save a named group of windows and recall it later.
+- **Backgrounds.** Choose Sunset, Ocean, Aurora or Graphite on the first-open
+  screen or from the Desktop menu.
 
 ## Run
 
-With Xcode 26 installed, run these commands from the project folder.
+Skybridge needs macOS 14 or later. With Xcode 26 installed, run these commands
+from the project folder.
 
     swift test
     scripts/make-app.sh
     open dist/Skybridge.app
 
-Use the signed bundle for permission tests. The build script prefers an available
-signing identity and falls back to ad hoc signing. It does not notarize the build.
+The build script signs the app with an available signing identity and falls back
+to ad hoc signing. It does not notarize the build. macOS ties permission grants to
+the signature, so an ad hoc build asks for its permissions again after every
+rebuild. Use a real signing identity to keep them.
 
-## Try it
+## Using it
 
-- **My Mac** lets you search and check individual windows. Show titles reveals
-  document names to anyone watching. Select all applies to the filtered list.
-- **Preview selected** uses Screen Recording access. **Add a window** uses
-  the macOS single-window picker. Cancel or wait 30 seconds if it fails to appear.
-  Use Permissions to check access and reopen the relevant System Settings page.
-- Grid previews are read-only and normally capped at the source size. Click to
-  open the real window, then act there. Use the arrows to enlarge. Drag a title
-  bar to swap, or use **Focus left**, **Rotate** and **Equal grid**.
-- **Stack** opens the first window and keeps the group in a floating switcher.
-  Click a row to switch sources. **Back to grid** returns to the comparison.
-- **Workspaces** saves ordered groups for recall. Only the name, count and group
-  identifier persist. After restart, select the windows in order, open the saved
-  group in Workspaces, review the numbered list and choose **Relink**. Enable
-  **Show titles** to distinguish documents from the same app before sharing.
-  Relink requires the saved number of windows. To change that number, use
-  **Manage workspaces → Replace with current windows**. Other previews can remain live while
-  viewing a subset. Use All previews to see them or Stop capture to end all.
-- **Arrange windows** immediately places two to six eligible windows with
-  Accessibility access. Equal layouts preserve size when the group fits. The floating Restore windows
-  control returns sizes and positions, without restoring stacking order. Ambiguous
-  matches, sheets, fixed sizes and other constraints can prevent arrangement or
-  restoration. Restore before quitting. Undo state is in memory only.
-- **Kyoto demo** has four interactive sample panes. Try the itinerary, expenses,
-  local clock and simulated train countdown. The data is disposable. Switching to
-  the demo does not stop existing live streams.
-- **Return to Mac** stops sharing, clears pictures and hides Skybridge. Escape
-  backs out of an enlarged view or arrangement first. Use the menu bar grid icon
-  or reopen the app to return. Stop capture clears consent for the next group.
+- **My Mac** is the live grid. **All windows** lists every window so you can
+  search, check individual ones and choose what is shown. **Show titles** reveals
+  document names to anyone watching.
+- Remove a preview with its close button. **Stop capture** ends every preview, and
+  **Start live previews** brings them back.
+- **Add a window** uses the macOS single-window picker. Cancel or wait 30 seconds
+  if it fails to appear.
+- Grid previews are normally capped at the size of the real window. Use the arrows
+  on a preview to enlarge it. Escape backs out of an enlarged view or an
+  arrangement.
+- **Stack** opens the first window and keeps the rest in the floating window.
+  Click a preview there to switch, or go back to the grid.
+- **Tabs** appear as a row of buttons above the toolbar and as a list in Stack
+  while Chrome is running. This needs Accessibility access. Tabs are listed by
+  title only, with no picture of background tabs. Safari and Firefox are not
+  supported, other Chromium browsers are untested, and tabs in minimized windows
+  or on other Spaces may be missing.
+- **Workspaces** saves ordered groups for recall. Only the name, the number of
+  windows and an identifier are stored. After a restart, select the windows in
+  order, open the saved group and choose **Relink**. Relink requires the saved
+  number of windows. To change that number, use
+  **Manage workspaces → Replace with current windows**.
+- **Arrange windows** needs Accessibility access. Equal layouts keep each window's
+  size when the group fits. **Restore windows** returns sizes and positions, but
+  not stacking order. Sheets, fixed sizes and ambiguous matches can prevent an
+  arrangement or a restore. Restore before quitting, because the undo state is
+  kept in memory only.
+- **Kyoto demo** has four interactive sample panes with disposable data, for
+  trying the layout controls without previewing your own windows.
+- **Return to Mac** stops the previews, clears the pictures and hides Skybridge.
 
-Skybridge never synthesizes keyboard or pointer input. The desktop replaces the
-earlier Map, Compare and Work shell. The underlying modules, [research](reports/),
-[still image trials](mockups/) and optional fictional test app
-(`scripts/make-fixtures.sh`) remain for development. Earlier workspace JSON is
-left in place. This is a pilot. Live permission behavior, multi-display recovery,
-macOS 27.3 and speed improvements with Sky still need real-world validation.
+## Permissions and privacy
+
+Skybridge asks for two macOS permissions. You can turn either off at any time in
+System Settings → Privacy & Security.
+
+| Permission | Needed? | What it is used for |
+|---|---|---|
+| Screen & System Audio Recording | Required for previews | Reading the picture of each window so it can be shown live. Skybridge captures pictures only, never audio. |
+| Accessibility | Optional, recommended | Bringing the exact window you pick to the front, moving and resizing real windows for **Arrange windows** and **Restore windows**, and reading and switching Chrome tabs. |
+
+Without Accessibility, previews, the grid, Stack and workspaces all still work.
+**Open** then brings the app forward instead of one particular window, and
+arranging and the tab list are unavailable. No other permission is used: tabs
+are read through Accessibility, not through Apple Events.
+
+What happens to your data:
+
+- **Every window is shown.** Previews start by themselves and include every
+  window, also password managers, messages and anything else that is open. Remove
+  the previews you don't want on screen, or stop capture.
+- **Pictures are never saved.** Previews are live frames held in memory. They are
+  not written to disk and not recorded. They are cleared when you stop capture,
+  return to your Mac, lock the screen, put the Mac to sleep or quit.
+- **Nothing is sent anywhere.** Skybridge contains no network code.
+- **Anything else watching your screen sees the previews too.** A screen share, a
+  recording, or an assistant such as Skydive sees whatever Skybridge shows, and
+  handles it under its own rules. With Skydive that means the pictures go to
+  OpenAI's service. A window that was hidden behind others stops being private
+  once its preview is on screen.
+- **Skybridge never types or clicks for you.** It does not generate keyboard or
+  pointer input. With Accessibility it can raise, move and resize windows and
+  select a browser tab, and nothing else.
+- **Tab titles are shown too.** With Accessibility allowed, the titles of open
+  Chrome tabs are listed, including tabs in Incognito windows. Skybridge reads
+  titles and which tab is selected, never addresses or page content. Titles are
+  held in memory while Skybridge is showing, cleared when it is hidden or the
+  screen locks, and never saved.
+- **What is written to disk.** Settings only, on this Mac: no pictures, no
+  window titles, no tab titles and no list of your windows. Your privacy settings
+  and any tasks are kept in
+  `~/Library/Application Support/Skybridge/workspace.json`. Named workspaces (a
+  name, a window count and an identifier) and your background choice are kept in
+  the app's preferences. Delete the file or the preferences to forget them.
+
+## Status
+
+This is a pilot. Live permission behavior, recovery across several displays and
+macOS 27.3 still need real-world validation, and the trials of whether Skydive
+works better with Skybridge have not been run. The earlier Map, Compare and Work
+modules, the [research](reports/), the [still image trials](mockups/) and an
+optional fictional test app (`scripts/make-fixtures.sh`) remain in the repository
+for development.
