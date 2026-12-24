@@ -9,6 +9,7 @@ import SwiftUI
 struct SkybridgeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = Composition.makeStore()
+    @AppStorage(DesktopBackdrop.storageKey) private var backdrop = DesktopBackdrop.standard.rawValue
 
     var body: some Scene {
         Window("Skybridge", id: "workspace") {
@@ -26,6 +27,10 @@ struct SkybridgeApp: App {
                     .disabled(!DesktopSession.shared.arranged)
                 Button("Return to Mac") { DesktopSession.shared.exit() }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
+                Divider()
+                Picker("Background", selection: $backdrop) {
+                    ForEach(DesktopBackdrop.allCases) { Text($0.name).tag($0.rawValue) }
+                }
             }
         }
     }

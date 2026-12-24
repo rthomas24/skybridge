@@ -157,11 +157,24 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Skybridge.icns").path))
     }
 
-    @Test func backdropRunsFromDeepBlueThroughPurpleToCoral() {
-        let stops = DesktopBackdrop.stops
-        #expect(stops.count == 3)
+    @Test func defaultBackdropRunsFromDeepBlueThroughPurpleToCoral() {
+        #expect(DesktopBackdrop.standard == .sunset)
+        let stops = DesktopBackdrop.sunset.stops
         #expect(stops[0].blue > stops[0].red && stops[0].blue < 0.35)
         #expect(stops[1].blue > stops[1].red && stops[1].red > stops[1].green)
         #expect(stops[2].red > 0.9 && stops[2].red > stops[2].green && stops[2].green > stops[2].blue)
+    }
+
+    @Test func thereAreSeveralDistinctBackdropsAndAnUnknownChoiceFallsBack() {
+        #expect(DesktopBackdrop.allCases.count >= 3)
+        for backdrop in DesktopBackdrop.allCases {
+            #expect(backdrop.stops.count == 3 && backdrop.glows.count == 2)
+            #expect(DesktopBackdrop.stored(backdrop.rawValue) == backdrop)
+            // White text has to stay readable over the first two thirds of every backdrop.
+            #expect(backdrop.stops.prefix(2).allSatisfy { 0.2126 * $0.red + 0.7152 * $0.green + 0.0722 * $0.blue < 0.35 })
+        }
+        #expect(Set(DesktopBackdrop.allCases.map { "\($0.stops)" }).count == DesktopBackdrop.allCases.count)
+        #expect(DesktopBackdrop.stored("no-such-backdrop") == .sunset)
+        #expect(DesktopBackdrop.stored(nil) == .sunset)
     }
 }

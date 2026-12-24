@@ -88,6 +88,7 @@ struct WelcomeAccess: View {
                     row(PermissionCopy.control, .control, icon: "rectangle.3.group", primary: false)
                 }
                 Label(PermissionCopy.privacy, systemImage: "lock.fill").font(.body.weight(.medium))
+                BackdropPicker()
                 if showsMore {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(PermissionCopy.more, id: \.self) { line in
