@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.title = count > 0 ? " \(count)" : ""
             button.imagePosition = count > 0 ? .imageLeading : .imageOnly
             button.toolTip = count > 0
-                ? "\(count) need attention. Click to open Skybridge."
+                ? (count == 1 ? "1 needs attention." : "\(count) need attention.") + " Click to open Skybridge."
                 : "Click to turn Skybridge on or off. Right-click for more."
         }
     }
