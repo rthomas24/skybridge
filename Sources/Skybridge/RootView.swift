@@ -90,6 +90,9 @@ struct RootView: View {
                     }
                     canvas
                 }
+                if !session.demo && !needsSetup {
+                    BrowserTabStrip(compact: false, open: openTab) { preferredScope = .control; showPermissions = true }
+                }
                 if !session.awaitingPickerFocus { tools.layoutPriority(1) }
             }
             .padding(.horizontal, 26).padding(.bottom, 14).padding(.top, 8)
@@ -135,6 +138,9 @@ struct RootView: View {
                         !store.privacy.isExcluded(bundleID: $0.bundleIdentifier)
                 }.sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
                 if (!session.demo || !shared.isEmpty) && !picking { await map.refresh() }
+                // Tab titles are read only while Skybridge is in use, never while away.
+                if session.screenAway || NSApp.isHidden { BrowserTabs.shared.clear() }
+                else { BrowserTabs.shared.refresh(apps: apps) }
                 await autoPreview()
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -224,7 +230,7 @@ struct RootView: View {
             if front || stacked {
                 let panel = stacked ? SourceStack(store: store, map: map, sources: ordered,
                     current: feedback.isConfirmed ? source.id : nil, includesNewWindows: group == nil,
-                    open: openWindow, back: {
+                    open: openWindow, openTab: openTab, back: {
                         opening = nil
                         stacked = false
                         session.show()
@@ -241,6 +247,24 @@ struct RootView: View {
             default: break
             }
         }
+    }
+
+    /// One click selects the tab and brings its window forward. From the grid Skybridge
+    /// steps back and leaves its return control; in Stack the switcher stays where it is.
+    private func openTab(_ tab: BrowserTab) {
+        session.issue = nil
+        let screen = session.window?.screen
+        let inStack = session.stackView != nil
+        guard BrowserTabs.shared.activate(tab) else {
+            session.issue = "Couldn’t switch to that tab. It may have closed or moved."
+            BrowserTabs.shared.refresh(apps: apps)
+            return
+        }
+        if !inStack {
+            session.leave()
+            session.offerReturn(on: screen)
+        }
+        BrowserTabs.shared.refresh(apps: apps)
     }
 
     private func validatedRequest(_ requested: [Source]) -> [Source]? {

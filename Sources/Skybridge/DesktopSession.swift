@@ -229,6 +229,9 @@ final class DesktopSession {
     }
 
     func exit() {
+        if ProcessInfo.processInfo.environment["SKYBRIDGE_TRACE"] == "1" {
+            FileHandle.standardError.write(Data(("EXIT\n" + Thread.callStackSymbols.prefix(14).joined(separator: "\n") + "\n").utf8))
+        }
         guard restore() else { return }
         returnPanel?.close()
         returnPanel = nil

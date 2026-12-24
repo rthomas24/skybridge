@@ -96,8 +96,8 @@ import Testing
         func words(_ text: String) -> Int { text.split(separator: " ").count }
         #expect(words(PermissionCopy.summary) <= 16)
         #expect(words(PermissionCopy.screen.purpose) <= 18 && words(PermissionCopy.control.purpose) <= 18)
-        #expect(words(PermissionCopy.privacy) <= 12)
-        #expect(PermissionCopy.more.count <= 6 && PermissionCopy.more.allSatisfy { words($0) <= 14 })
+        #expect(words(PermissionCopy.privacy) <= 16)
+        #expect(PermissionCopy.more.count <= 7 && PermissionCopy.more.allSatisfy { words($0) <= 14 })
     }
 
     @Test func firstOpenScreenSaysWhereDataGoesAndMatchesThePolicy() {
@@ -157,6 +157,29 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Skybridge.icns").path))
     }
 
+    @Test func theDesktopSavesNoRecordOfOpenWindows() throws {
+        let store = WorkspaceStore()
+        store.persistsSources = false
+        store.privacy = Composition.desktopPolicy(.default)
+        _ = store.addSource(from: DiscoveredWindow(
+            binding: WindowBinding(processID: 10, windowID: 1),
+            appName: "Editor", bundleID: "example.editor", title: UntrustedText("Secret plan")))
+        let saved = store.snapshot()
+        #expect(saved.sources.isEmpty)
+        let text = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
+        #expect(!text.contains("Editor") && !text.contains("example.editor") && !text.contains("Secret"))
+        #expect(PermissionCopy.privacy.contains("No pictures are saved"))
+        #expect(PermissionCopy.more.joined().contains("settings and workspace names are saved"))
+
+        // An older file with a window list is not read back in either.
+        let older = WorkspaceStore()
+        _ = older.addSource(from: DiscoveredWindow(
+            binding: WindowBinding(processID: 10, windowID: 1),
+            appName: "Editor", bundleID: "example.editor", title: UntrustedText("Old")))
+        store.restore(older.snapshot())
+        #expect(store.sources.isEmpty)
+    }
+
     @Test func defaultBackdropRunsFromDeepBlueThroughPurpleToCoral() {
         #expect(DesktopBackdrop.standard == .sunset)
         let stops = DesktopBackdrop.sunset.stops
@@ -176,5 +199,35 @@ import Testing
         #expect(Set(DesktopBackdrop.allCases.map { "\($0.stops)" }).count == DesktopBackdrop.allCases.count)
         #expect(DesktopBackdrop.stored("no-such-backdrop") == .sunset)
         #expect(DesktopBackdrop.stored(nil) == .sunset)
+    }
+
+    private func strip(_ titles: [(String, Bool)], depth: Int = 6) -> TabStripNode {
+        let tabs = titles.map { TabStripNode(role: "AXRadioButton", subrole: "AXTabButton", title: $0.0, selected: $0.1) }
+        var node = TabStripNode(role: "AXTabGroup", children: { tabs + [TabStripNode(role: "AXButton", title: "New Tab")] })
+        for _ in 0..<depth { let inner = node; node = TabStripNode(role: "AXGroup", children: { [inner] }) }
+        let page = TabStripNode(role: "AXWebArea", children: {
+            [TabStripNode(role: "AXTabGroup", children: { [TabStripNode(role: "AXRadioButton", subrole: "AXTabButton", title: "In page")] })]
+        })
+        let toolbar = node
+        return TabStripNode(role: "AXWindow", children: { [page, toolbar] })
+    }
+
+    @Test func everyTabOfABrowserWindowIsFoundInOrderWithItsSelection() {
+        let tabs = TabStrip.tabs(in: strip([("Inbox", false), ("Docs", true), ("  ", false)]))
+        #expect(tabs.map(\.title) == ["Inbox", "Docs", "Untitled tab"])
+        #expect(tabs.map(\.selected) == [false, true, false])
+    }
+
+    @Test func tabSearchNeverEntersPageContentAndStopsAtItsDepthLimit() {
+        #expect(!TabStrip.tabs(in: strip([("A", true)])).contains { $0.title == "In page" })
+        #expect(TabStrip.tabs(in: strip([("A", true)], depth: TabStrip.maxDepth + 2)).isEmpty)
+        #expect(TabStrip.tabs(in: TabStripNode(role: "AXWindow")).isEmpty)
+    }
+
+    @Test func onlyChromiumBrowsersAreReadForTabs() {
+        #expect(TabStrip.browsers.contains("com.google.Chrome"))
+        #expect(!TabStrip.browsers.contains("com.apple.Safari"))
+        #expect(BrowserTab(processID: 7, appName: "Chrome", window: 1, index: 3, title: "T", isSelected: false).id == "7.1.3")
+        #expect(SourceStack.tabListHeight(count: 3) == 96 && SourceStack.tabListHeight(count: 40) == 200)
     }
 }

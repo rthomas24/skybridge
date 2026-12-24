@@ -52,9 +52,9 @@ enum PermissionCopy {
         purpose: "Lets Skybridge see your windows so it can show them live.")
     static let control = Topic(
         name: "Accessibility", badge: "Optional, recommended",
-        purpose: "Lets Skybridge bring the exact window you pick to the front and arrange windows side by side.")
+        purpose: "Lets Skybridge bring the exact window or browser tab you pick to the front and arrange windows.")
 
-    static let privacy = "Everything stays on this Mac. Nothing is saved or sent anywhere."
+    static let privacy = "Everything stays on this Mac. No pictures are saved, and nothing is sent anywhere."
 
     static let more = [
         "Previews are live pictures only. No recording, no sound, nothing saved.",
@@ -62,6 +62,7 @@ enum PermissionCopy {
         "Every window is shown, including passwords or messages that are on screen.",
         "Skybridge never types or clicks for you.",
         "Screen sharing, and assistants like Skydive, can see the previews too.",
+        "Only your settings and workspace names are saved, on this Mac.",
         "You can turn either permission off in System Settings.",
     ]
     static let detailsLabel = "Full details on GitHub"

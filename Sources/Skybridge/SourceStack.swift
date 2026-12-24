@@ -12,12 +12,18 @@ struct SourceStack: View {
     /// False while a saved subset is shown, so other previews do not join it.
     var includesNewWindows = true
     let open: (Source) -> Void
+    var openTab: (BrowserTab) -> Void = { _ in }
     let back: () -> Void
 
     static let header: CGFloat = 46
     static let minimumSize = CGSize(width: 200, height: 150)
     /// Refresh at the capture rate so the pictures move, not tick once a second.
     static let refreshInterval: TimeInterval = 0.25
+
+    /// Room for the tab list: every tab if few, otherwise a scrolling third or so.
+    static func tabListHeight(count: Int) -> CGFloat {
+        min(CGFloat(count) * 32, 200)
+    }
 
     /// The size the Stack opens at before the person resizes it.
     static func initialSize(count: Int, available: CGSize) -> CGSize {
@@ -69,6 +75,12 @@ struct SourceStack: View {
                 if layout.scrolls { ScrollView { grid } } else { grid }
             }
             .padding(.horizontal, 8).padding(.bottom, 8)
+            if !BrowserTabs.shared.tabs.isEmpty {
+                // Browser tabs share the Stack: a list under the previews, one click each.
+                BrowserTabStrip(compact: true, open: openTab, allowAccess: {})
+                    .frame(maxHeight: Self.tabListHeight(count: BrowserTabs.shared.tabs.count))
+                    .padding(.horizontal, 8).padding(.bottom, 8)
+            }
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

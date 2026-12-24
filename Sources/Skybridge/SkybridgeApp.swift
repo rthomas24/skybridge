@@ -51,6 +51,9 @@ enum Composition {
     static func makeStore() -> WorkspaceStore {
         let store = WorkspaceStore()
         store.services.persistence = JSONWorkspaceStore(fileURL: JSONWorkspaceStore.defaultURL())
+        // The desktop finds windows afresh on every launch. Keeping them on disk would only
+        // leave a growing record of which apps and windows had been open.
+        store.persistsSources = false
         do {
             try store.loadSaved()
         } catch {

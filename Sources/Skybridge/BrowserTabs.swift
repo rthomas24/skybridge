@@ -1,0 +1,211 @@
+import AppKit
+import ApplicationServices
+import SwiftUI
+
+/// One tab of a Chromium browser window, as its tab strip reports it.
+struct BrowserTab: Identifiable, Equatable {
+    let processID: Int32
+    let appName: String
+    /// Position of the window in the app's own window list, then of the tab in its strip.
+    let window: Int
+    let index: Int
+    let title: String
+    let isSelected: Bool
+    var id: String { "\(processID).\(window).\(index)" }
+}
+
+/// What the tab reader needs from an accessibility element. The live tree and the tests
+/// both provide it, so finding tabs is checked without a browser.
+struct TabStripNode {
+    var role: String
+    var subrole: String?
+    var title: String?
+    var selected = false
+    var children: () -> [TabStripNode] = { [] }
+}
+
+enum TabStrip {
+    /// Chromium browsers put their tabs in one tab group per window. Only Chrome is tested.
+    static let browsers: Set<String> = [
+        "com.google.Chrome", "com.google.Chrome.canary", "org.chromium.Chromium",
+        "com.brave.Browser", "com.microsoft.edgemac",
+    ]
+    static let maxDepth = 9
+    static let maxNodes = 400
+
+    /// The tabs of one window, in strip order, or none if it has no tab strip. Page
+    /// content is never entered: the search stops at the web area.
+    static func tabs(in window: TabStripNode) -> [(title: String, selected: Bool)] {
+        var visited = 0
+        func search(_ node: TabStripNode, _ depth: Int) -> [TabStripNode]? {
+            visited += 1
+            guard depth <= maxDepth, visited <= maxNodes, node.role != "AXWebArea" else { return nil }
+            if node.role == "AXTabGroup" {
+                let tabs = node.children().filter { $0.role == "AXRadioButton" && $0.subrole == "AXTabButton" }
+                if !tabs.isEmpty { return tabs }
+            }
+            for child in node.children() {
+                if let found = search(child, depth + 1) { return found }
+            }
+            return nil
+        }
+        return (search(window, 0) ?? []).map { tab in
+            let title = tab.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (title.isEmpty ? "Untitled tab" : title, tab.selected)
+        }
+    }
+}
+
+/// Reads and switches browser tabs through Accessibility. Read-only except for the tab's
+/// own "press" action and the window's "raise" action. No Apple Events, no extra
+/// permission, no keyboard or pointer events. Titles stay in memory and are never saved.
+@MainActor @Observable
+final class BrowserTabs {
+    static let shared = BrowserTabs()
+    private(set) var tabs: [BrowserTab] = []
+    /// True when a supported browser is running but Accessibility is not allowed.
+    private(set) var needsAccess = false
+
+    func refresh(apps: [NSRunningApplication]) {
+        let browsers = apps.filter { TabStrip.browsers.contains($0.bundleIdentifier ?? "") }
+        guard !browsers.isEmpty else { update([], needsAccess: false); return }
+        guard AXIsProcessTrusted() else { update([], needsAccess: true); return }
+        var found: [BrowserTab] = []
+        for app in browsers {
+            let name = app.localizedName ?? "Browser"
+            for (number, window) in Self.windows(of: app.processIdentifier).enumerated() {
+                for (index, tab) in TabStrip.tabs(in: Self.node(window)).enumerated() {
+                    found.append(BrowserTab(processID: app.processIdentifier, appName: name, window: number,
+                                            index: index, title: tab.title, isSelected: tab.selected))
+                }
+            }
+        }
+        update(found, needsAccess: false)
+    }
+
+    func clear() { update([], needsAccess: false) }
+
+    private func update(_ next: [BrowserTab], needsAccess access: Bool) {
+        if tabs != next { tabs = next }
+        if needsAccess != access { needsAccess = access }
+    }
+
+    /// Selects the tab and brings its window forward. The tab is looked up again and must
+    /// still carry the same title, so a strip that changed never opens the wrong page.
+    func activate(_ tab: BrowserTab) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let windows = Self.windows(of: tab.processID)
+        guard windows.indices.contains(tab.window) else { return false }
+        let window = windows[tab.window]
+        guard let strip = Self.tabElements(in: window), strip.indices.contains(tab.index) else { return false }
+        let element = strip[tab.index]
+        let title = (Self.string(element, kAXTitleAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard title == tab.title || (title.isEmpty && tab.title == "Untitled tab") else { return false }
+        guard AXUIElementPerformAction(element, kAXPressAction as CFString) == .success else { return false }
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        NSRunningApplication(processIdentifier: tab.processID)?.activate()
+        return true
+    }
+
+    // MARK: Live tree
+
+    private static func windows(of pid: Int32) -> [AXUIElement] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        return (copy(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).filter {
+            string($0, kAXSubroleAttribute) == kAXStandardWindowSubrole
+        }
+    }
+
+    private static func node(_ element: AXUIElement) -> TabStripNode {
+        let role = string(element, kAXRoleAttribute) ?? ""
+        let isTab = role == "AXRadioButton"
+        return TabStripNode(
+            role: role, subrole: string(element, kAXSubroleAttribute),
+            title: isTab ? string(element, kAXTitleAttribute) : nil,
+            selected: isTab && (copy(element, kAXValueAttribute) as? NSNumber)?.boolValue == true,
+            children: { (copy(element, kAXChildrenAttribute) as? [AXUIElement] ?? []).map(node) })
+    }
+
+    private static func tabElements(in window: AXUIElement) -> [AXUIElement]? {
+        var visited = 0
+        func search(_ element: AXUIElement, _ depth: Int) -> [AXUIElement]? {
+            visited += 1
+            let role = string(element, kAXRoleAttribute)
+            guard depth <= TabStrip.maxDepth, visited <= TabStrip.maxNodes, role != "AXWebArea" else { return nil }
+            let children = copy(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            if role == "AXTabGroup" {
+                let tabs = children.filter {
+                    string($0, kAXRoleAttribute) == "AXRadioButton" && string($0, kAXSubroleAttribute) == "AXTabButton"
+                }
+                if !tabs.isEmpty { return tabs }
+            }
+            for child in children {
+                if let found = search(child, depth + 1) { return found }
+            }
+            return nil
+        }
+        return search(window, 0)
+    }
+
+    private static func copy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
+    }
+
+    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+        copy(element, attribute) as? String
+    }
+}
+
+/// Every open tab as a one-click button. A wrapping strip in the main view and in Stack.
+struct BrowserTabStrip: View {
+    let compact: Bool
+    let open: (BrowserTab) -> Void
+    let allowAccess: () -> Void
+    private let model = BrowserTabs.shared
+
+    var body: some View {
+        if model.needsAccess {
+            Button(action: allowAccess) {
+                Label("Allow Accessibility to show browser tabs", systemImage: "rectangle.stack.badge.plus")
+                    .font(.callout.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(.white.opacity(0.1), in: Capsule())
+            }.buttonStyle(.plain)
+        } else if !model.tabs.isEmpty {
+            ScrollView(compact ? .vertical : .horizontal, showsIndicators: false) {
+                if compact {
+                    VStack(spacing: 4) { ForEach(model.tabs) { chip($0) } }
+                } else {
+                    HStack(spacing: 8) {
+                        Label("\(model.tabs.count) tabs", systemImage: "rectangle.stack")
+                            .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                        ForEach(model.tabs) { chip($0) }
+                    }.padding(.horizontal, 2)
+                }
+            }
+            .frame(maxHeight: compact ? .infinity : 34)
+        }
+    }
+
+    private func chip(_ tab: BrowserTab) -> some View {
+        Button { open(tab) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: tab.isSelected ? "circle.fill" : "globe")
+                    .font(.system(size: tab.isSelected ? 7 : 11))
+                    .foregroundStyle(tab.isSelected ? Color.mint : .secondary).frame(width: 12)
+                Text(verbatim: String(tab.title.prefix(80))).font(.system(size: 12, weight: .medium))
+                    .lineLimit(1).truncationMode(.tail)
+                if compact { Spacer(minLength: 0) }
+            }
+            .padding(.horizontal, 10).frame(height: 28)
+            .frame(maxWidth: compact ? .infinity : 220, alignment: .leading)
+            .background(.white.opacity(tab.isSelected ? 0.2 : 0.09), in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Open this tab in \(tab.appName)")
+        .accessibilityLabel("Open tab \(String(tab.title.prefix(80))) in \(tab.appName)")
+        .accessibilityAddTraits(tab.isSelected ? .isSelected : [])
+    }
+}

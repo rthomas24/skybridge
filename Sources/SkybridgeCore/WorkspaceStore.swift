@@ -375,9 +375,14 @@ public final class WorkspaceStore {
 
     // MARK: Snapshot
 
+    /// False where windows are found again on every launch, as in the desktop. The list of
+    /// discovered windows is then neither written to disk nor read back, so the saved file
+    /// holds no record of which apps and windows were open.
+    public var persistsSources = true
+
     public func snapshot() -> WorkspaceSnapshot {
         WorkspaceSnapshot(
-            tasks: tasks, sources: sources.map { source in
+            tasks: tasks, sources: !persistsSources ? [] : sources.map { source in
                 var saved = source
                 saved.savedTitleKey = privacy.isExcluded(source) ? nil : source.titleKey
                 saved.windowTitle = nil
@@ -388,7 +393,7 @@ public final class WorkspaceStore {
                 var saved = excerpt
                 saved.text = nil
                 return saved
-            }, callsigns: callsigns,
+            }, callsigns: persistsSources ? callsigns : CallsignAllocator(reserving: tasks.map(\.callsign)),
             privacy: privacy, currentTaskID: currentTaskID)
     }
 
@@ -396,7 +401,7 @@ public final class WorkspaceStore {
     /// is marked disconnected until it is reconnected, and the status strip starts empty.
     public func restore(_ snapshot: WorkspaceSnapshot) {
         tasks = snapshot.tasks
-        sources = snapshot.sources.map { saved in
+        sources = (persistsSources ? snapshot.sources : []).map { saved in
             var source = saved
             // Older files included raw titles and previous session consent.
             source.savedTitleKey = snapshot.privacy.isExcluded(saved) ? nil : saved.titleKey
@@ -416,8 +421,8 @@ public final class WorkspaceStore {
         excerpts = snapshot.excerpts.map { var item = $0; item.text = nil; return item }
         // Keep every callsign ever issued, and make sure the ones in use are reserved
         // even if the saved allocator was damaged.
-        var allocator = snapshot.callsigns
-        for callsign in snapshot.tasks.map(\.callsign) + snapshot.sources.map(\.callsign) {
+        var allocator = persistsSources ? snapshot.callsigns : CallsignAllocator()
+        for callsign in snapshot.tasks.map(\.callsign) + sources.map(\.callsign) {
             allocator.retire(callsign)
         }
         callsigns = allocator
