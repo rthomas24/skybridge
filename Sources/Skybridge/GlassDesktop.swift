@@ -12,6 +12,20 @@ enum DesktopBackdrop: String, CaseIterable, Identifiable {
     typealias RGB = (red: Double, green: Double, blue: Double)
 
     var id: String { rawValue }
+
+    /// The button and highlight colour that suits this backdrop. All four are light
+    /// enough to carry black text.
+    var accentRGB: RGB {
+        switch self {
+        case .sunset: (1.00, 0.80, 0.52)
+        case .ocean: (0.56, 0.84, 1.00)
+        case .aurora: (0.58, 0.96, 0.82)
+        case .graphite: (0.90, 0.92, 0.96)
+        }
+    }
+    var accent: Color { Self.color(accentRGB) }
+    /// The accent for the backdrop the person chose.
+    static var currentAccent: Color { stored(UserDefaults.standard.string(forKey: storageKey)).accent }
     var name: String { rawValue.capitalized }
 
     static func stored(_ raw: String?) -> DesktopBackdrop {

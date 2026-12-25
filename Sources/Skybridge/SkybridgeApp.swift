@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// One click on the menu bar icon goes straight into Skybridge. The other commands
     /// sit behind a right-click or Control-click.
     private func installStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         guard let button = item.button else { return }
         button.image = MenuBarIcon.image()
         button.toolTip = "Click to turn Skybridge on or off. Right-click for more."
@@ -88,6 +88,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.action = #selector(statusItemClicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
+        // A count beside the icon shows that something needs attention even while
+        // Skybridge is off screen.
+        Attention.shared.changed = { [weak self] count in
+            guard let button = self?.statusItem?.button else { return }
+            button.title = count > 0 ? " \(count)" : ""
+            button.imagePosition = count > 0 ? .imageLeading : .imageOnly
+            button.toolTip = count > 0
+                ? (count == 1 ? "1 needs attention." : "\(count) need attention.") + " Click to open Skybridge."
+                : "Click to turn Skybridge on or off. Right-click for more."
+        }
     }
 
     @objc private func statusItemClicked() {

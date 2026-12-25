@@ -133,17 +133,25 @@ struct SourceStack: View {
                     Text(verbatim: title).font(.system(size: 12, weight: .medium))
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
-                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(.mint) }
+                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(DesktopBackdrop.currentAccent) }
                 }
                 .padding(.horizontal, 8).frame(height: 24)
-                .background(selected ? Color.mint.opacity(0.22) : .black.opacity(0.5))
+                .background(selected ? DesktopBackdrop.currentAccent.opacity(0.22) : .black.opacity(0.5))
             }
             .clipShape(edge)
-            .overlay(edge.strokeBorder(selected ? Color.mint : .white.opacity(0.14), lineWidth: selected ? 2 : 1))
+            .overlay(edge.strokeBorder(selected ? DesktopBackdrop.currentAccent : .white.opacity(0.14), lineWidth: selected ? 2 : 1))
+            .overlay(alignment: .topTrailing) {
+                if let signal = Attention.shared.signal(for: source) {
+                    edge.strokeBorder(AttentionBar.tint, lineWidth: 3)
+                    Image(systemName: signal.isGuess ? "questionmark.circle.fill" : "bell.badge.fill")
+                        .font(.caption).foregroundStyle(.black).padding(4)
+                        .background(AttentionBar.tint, in: Circle()).padding(5)
+                }
+            }
             .contentShape(Rectangle())
         }
         .help(title)
-        .accessibilityLabel(title)
+        .accessibilityLabel((Attention.shared.signal(for: source) != nil ? "Needs attention: " : "") + title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

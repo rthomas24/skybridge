@@ -61,6 +61,7 @@ enum PermissionCopy {
         "They are cleared when you stop, lock your Mac or quit.",
         "Every window is shown, including passwords or messages that are on screen.",
         "Skybridge never types or clicks for you.",
+        "It can flag a window that may need you, from badges, counts and activity.",
         "Screen sharing, and assistants like Skydive, can see the previews too.",
         "Only your settings and workspace names are saved, on this Mac.",
         "You can turn either permission off in System Settings.",
@@ -75,7 +76,8 @@ struct WelcomeAccess: View {
     let skip: () -> Void
     let demo: () -> Void
     private let guide = DesktopAccessGuide.shared
-    private let accent = Color(red: 0.58, green: 0.96, blue: 0.82)
+    @AppStorage(DesktopBackdrop.storageKey) private var backdropChoice = DesktopBackdrop.standard.rawValue
+    private var accent: Color { DesktopBackdrop.stored(backdropChoice).accent }
     @State private var showsMore = false
 
     var body: some View {
@@ -155,7 +157,8 @@ struct WelcomeAccess: View {
             }
             if asked && !allowed {
                 HStack(spacing: 12) {
-                    Text("Switch Skybridge on in System Settings" + (scope == .screen ? ", then reopen it." : "."))
+                    Text("Switch Skybridge on in System Settings" + (scope == .screen ? ", then reopen it." : ".")
+                         + " Already on? Remove it with − and add it again.")
                         .font(.callout).foregroundStyle(.secondary)
                     if scope == .screen {
                         Button("Quit and reopen") { Relaunch.now() }.buttonStyle(.bordered)

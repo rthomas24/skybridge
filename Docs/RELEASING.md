@@ -1,0 +1,36 @@
+# Make the download
+
+`scripts/package.sh` builds the disk image for other people. It publishes nothing.
+
+| Command | Result |
+|---|---|
+| `scripts/package.sh check` | Lists what is still missing for a release. Changes nothing. |
+| `scripts/package.sh release` | `dist/release/Skybridge-<version>.dmg` and its SHA-256, only after every check has passed. |
+| `scripts/package.sh verify <file>` | Checks a finished release image again. |
+| `scripts/package.sh local` | `dist/local-test/LOCAL-TEST-ONLY-….dmg`. Ad hoc signed, with its own name and identifier. Never give it to users. |
+
+## Needed once, by the Account Holder
+
+1. Accept any pending agreement at <https://developer.apple.com/account>.
+2. [Create a Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
+   on the Mac that makes the release. An Apple Development certificate cannot sign a
+   download.
+3. Save notary credentials in the keychain. The command asks for the Apple Account, Team ID
+   and an app-specific password: `xcrun notarytool store-credentials skybridge-notary`
+
+## What a release does
+
+It builds for arm64 and x86_64 with macOS 14.0 as the minimum, and signs with the hardened
+runtime and a secure timestamp. The app is notarized and stapled first, then the disk image
+around it, so both open without a network connection. Last, it checks both signatures and
+tickets, and asks Gatekeeper to assess them.
+
+Set `SKYBRIDGE_VERSION` for each release. The build number is the number of commits.
+
+## Before publishing
+
+- Download the image with a browser on a Mac that has never run Skybridge, and follow
+  [INSTALL.md](INSTALL.md) word for word. Files copied locally skip Gatekeeper's first-open check.
+- Try macOS 14 and an Intel Mac.
+- Decide on a license. Without one, people have no stated terms for using the app or code.
+- Remove the "Not available yet" note from INSTALL.md and link it from the README.

@@ -125,6 +125,8 @@ final class DesktopSession {
         window?.level = .normal
         window?.isMovableByWindowBackground = false
         window?.isMovable = false
+        // Only Stack is resizable. The grid always fills the screen.
+        window?.styleMask.remove(.resizable)
         returnPanel?.close()
         returnPanel = nil
         guard let window, let screen = NSScreen.main ?? window.screen else { return }
@@ -176,7 +178,7 @@ final class DesktopSession {
         button.level = .floating
         button.backgroundColor = .clear
         button.isOpaque = false
-        button.contentView = NSHostingView(rootView: Button {
+        button.contentView = FirstClickHostingView(rootView: Button {
             self.show()
         } label: {
             Label("Back to Skybridge", systemImage: "arrow.uturn.backward")
@@ -209,7 +211,7 @@ final class DesktopSession {
             panel.isReleasedWhenClosed = false
             panel.backgroundColor = .clear
             panel.isOpaque = false
-            panel.contentView = NSHostingView(rootView:
+            panel.contentView = FirstClickHostingView(rootView:
                 HStack(spacing: 18) {
                     Label("Skybridge", systemImage: "square.grid.2x2.fill").bold()
                     Button("Restore windows") { self.restore() }.controlSize(.large)
@@ -251,4 +253,10 @@ struct DesktopWindow: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: NSView, context: Context) {}
+}
+
+/// The floating bars sit over other apps while Skybridge is not the active app. Without
+/// this, a click there can be swallowed as the click that only wakes the window.
+final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

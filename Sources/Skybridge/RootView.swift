@@ -23,6 +23,8 @@ struct RootView: View {
     @State private var shelf = false
     @State private var auto = AutoPreview()
     @State private var skippedSetup = false
+    /// True for the first moments after launch, before the window list has been read.
+    @State private var starting = true
     private var needsSetup: Bool {
         !session.demo && !access.screenRecording && !skippedSetup && shared.isEmpty
     }
@@ -57,7 +59,8 @@ struct RootView: View {
         if let item = session.expanded, ids.contains(item) { return [item] }
         return ids
     }
-    private let accent = Color(red: 0.58, green: 0.96, blue: 0.82)
+    @AppStorage(DesktopBackdrop.storageKey) private var backdropChoice = DesktopBackdrop.standard.rawValue
+    private var accent: Color { DesktopBackdrop.stored(backdropChoice).accent }
 
     var body: some View {
         ZStack {
@@ -72,6 +75,7 @@ struct RootView: View {
                     // even if the system leaves another app active.
                     tools.layoutPriority(1)
                 }
+                if !session.demo { AttentionBar(open: openSignal) }
                 if let message = session.issue ?? map.notice ?? store.persistenceWarning {
                     HStack {
                         Text(message)
@@ -80,6 +84,11 @@ struct RootView: View {
                 }
                 if needsSetup {
                     WelcomeAccess(skip: { skippedSetup = true }, demo: { session.demo = true })
+                } else if browsing && starting && access.screenRecording && !shelf {
+                    VStack(spacing: 12) {
+                        ProgressView().controlSize(.large)
+                        Text("Starting live previews…").font(.title3).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if browsing {
                     AppShelf(apps: apps, sources: store.sources, selection: $selection,
                              store: store, map: map, open: openWindow).disabled(busy)
@@ -95,7 +104,7 @@ struct RootView: View {
                 }
                 if !session.awaitingPickerFocus { tools.layoutPriority(1) }
             }
-            .padding(.horizontal, 26).padding(.bottom, 14).padding(.top, 8)
+            .padding(.horizontal, 26).padding(.bottom, 40).padding(.top, 26)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -121,13 +130,31 @@ struct RootView: View {
             }
         }
         .task {
+            // Attention signals: look once a second while previews run and nobody is away.
+            while !Task.isCancelled {
+                if !shared.isEmpty, !session.screenAway, !map.capture.isStopped {
+                    Attention.shared.scan(previews: shared, map: map, tabs: BrowserTabs.shared.tabs, apps: apps)
+                } else if !Attention.shared.signals.isEmpty, map.capture.isStopped || session.screenAway {
+                    Attention.shared.clearAll()
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        .task {
             map.capture.settings = ThumbnailSettings(maxPixelSize: CGSize(width: 1280, height: 800), framesPerSecond: 4)
             var tick = 0
             while !Task.isCancelled {
                 // Notice a new grant quickly; list windows at the slower rate.
                 DesktopAccessGuide.shared.refresh()
                 let current = DesktopAccess.check()
-                if current != access { access = current }
+                if current != access {
+                    // A message asking for access is out of date once access arrives.
+                    if (current.accessibility && !access.accessibility) || (current.screenRecording && !access.screenRecording) {
+                        session.issue = nil
+                        map.notice = nil
+                    }
+                    access = current
+                }
                 defer { tick += 1 }
                 guard tick % 2 == 0 || (current.screenRecording && shared.isEmpty && !auto.paused) else {
                     try? await Task.sleep(for: .seconds(2))
@@ -142,6 +169,7 @@ struct RootView: View {
                 if session.screenAway || NSApp.isHidden { BrowserTabs.shared.clear() }
                 else { BrowserTabs.shared.refresh(apps: apps) }
                 await autoPreview()
+                if tick >= 2 || !live.isEmpty { starting = false }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -213,6 +241,7 @@ struct RootView: View {
             return
         }
         session.issue = nil
+        Attention.shared.acknowledge(source)
         let request = UUID()
         opening = request
         let screen = session.window?.screen
@@ -251,7 +280,30 @@ struct RootView: View {
 
     /// One click selects the tab and brings its window forward. From the grid Skybridge
     /// steps back and leaves its return control; in Stack the switcher stays where it is.
+    /// One click on a signal opens what raised it: the window, the tab, or the app's
+    /// first previewed window for a Dock badge.
+    private func openSignal(_ signal: AttentionSignal) {
+        if let source = shared.first(where: { Attention.key($0) == signal.key })
+            ?? shared.first(where: { $0.binding.map { Attention.key(app: $0.processID) } == signal.key }) {
+            openWindow(source)
+        } else if let tab = BrowserTabs.shared.tabs.first(where: { Attention.key($0) == signal.key }) {
+            openTab(tab)
+        } else if signal.key.hasPrefix("app:"), let pid = Int32(signal.key.dropFirst(4)),
+                  let app = NSRunningApplication(processIdentifier: pid) {
+            // No previewed window to raise: bring the app forward and step back.
+            let screen = session.window?.screen
+            Attention.shared.acknowledge(key: signal.key)
+            session.leave()
+            NSApp.yieldActivation(to: app)
+            app.activate()
+            session.offerReturn(on: screen)
+        } else {
+            Attention.shared.acknowledge(key: signal.key)
+        }
+    }
+
     private func openTab(_ tab: BrowserTab) {
+        Attention.shared.acknowledge(tab)
         session.issue = nil
         let screen = session.window?.screen
         let inStack = session.stackView != nil
@@ -377,6 +429,11 @@ struct RootView: View {
                 .desktopGlass(RoundedRectangle(cornerRadius: 21))
                 .clipShape(RoundedRectangle(cornerRadius: 21))
                 .overlay(RoundedRectangle(cornerRadius: 21).strokeBorder(.white.opacity(moving ? 0.9 : 0.16)))
+                .overlay {
+                    if let source = live.first(where: { $0.id.description == id }), Attention.shared.signal(for: source) != nil {
+                        RoundedRectangle(cornerRadius: 21).strokeBorder(AttentionBar.tint, lineWidth: 3)
+                    }
+                }
                 .shadow(color: .black.opacity(moving ? 0.5 : 0.25), radius: moving ? 28 : 13, y: moving ? 20 : 6)
                 .scaleEffect(moving && !reduceMotion ? 1.045 : 1)
                 .rotation3DEffect(.degrees(moving && !reduceMotion ? 5 : 0), axis: (x: 1, y: -0.4, z: 0))
@@ -398,6 +455,12 @@ struct RootView: View {
             Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
             Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
             Spacer()
+            if let source, let signal = Attention.shared.signal(for: source) {
+                Label(signal.isGuess ? "May be done" : "Needs attention",
+                      systemImage: signal.isGuess ? "questionmark.circle" : "bell.badge.fill")
+                    .font(.caption.weight(.bold)).foregroundStyle(.black).lineLimit(1)
+                    .padding(.horizontal, 8).padding(.vertical, 3).background(AttentionBar.tint, in: Capsule())
+            }
             if let source {
                 Button { openWindow(source) } label: {
                     Label("Open", systemImage: "arrow.up.forward.app")
@@ -405,11 +468,13 @@ struct RootView: View {
                 Button { auto.dismiss(source.id); map.revokePixels(for: source.id); session.expanded = nil } label: {
                     Image(systemName: "xmark.circle")
                 }.help("Remove and stop capturing this window")
+                .accessibilityLabel("Remove preview of " + source.appName)
             }
             Button { toggle(id) } label: {
                 Image(systemName: session.expanded == id ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .frame(width: 28, height: 30)
             }.help(session.expanded == id ? "Show all windows" : "Enlarge window")
+            .accessibilityLabel(session.expanded == id ? "Show all previews" : "Enlarge this preview")
         }
         .padding(.horizontal, 14).frame(height: 38)
         .background(.white.opacity(0.07))
