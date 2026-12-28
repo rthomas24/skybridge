@@ -119,6 +119,7 @@ struct RootView: View {
         }
         .task { await PerfBench.shared?.run(store: store, map: map) }
         .onReceive(NotificationCenter.default.publisher(for: PerfBench.request)) { note in
+            PerfBench.shared?.received()
             switch note.object as? PerfBench.Request {
             case .open(let id, let stack)?:
                 stacked = stack
@@ -293,10 +294,18 @@ struct RootView: View {
         opening = request
         let screen = session.window?.screen
         session.leave()
-        if !NSApp.isActive { NSApp.activate() }
+        // With Accessibility, ask the app itself to put this window in front. macOS acts
+        // on that several times faster than on a request to switch apps. The request
+        // below still goes out, and confirms the result either way.
+        let direct = LiveSiloSystem.bringForward(current)
+        if !direct, !NSApp.isActive { NSApp.activate() }
         Task {
-            for _ in 0..<24 where !NSApp.isActive {
-                try? await Task.sleep(for: .milliseconds(10))
+            // Only a request to switch apps needs Skybridge to be the active app first.
+            // With Accessibility the window is brought forward directly.
+            if !direct {
+                for _ in 0..<24 where !NSApp.isActive {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
             }
             guard opening == request else { return }
             let feedback = await map.activate(source.callsign, control: "desktop.open")

@@ -138,15 +138,19 @@ final class DesktopSession {
                 desktopArea = (screen.frame, screen.visibleFrame)
             }
         }
-        NSApp.activate()
-        NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
-        window.setFrame(screen.frame, display: true)
-        window.makeKeyAndOrderFront(nil)
         // Activation takes macOS a moment. Put the grid on top now instead of after it.
-        window.orderFrontRegardless()
-        window.makeFirstResponder(nil)
+        PerfBench.time("show.order") {
+            if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
+            window.orderFrontRegardless()
+        }
+        PerfBench.time("show.activate") {
+            NSApp.activate()
+            NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(nil)
+        }
         // The grid covers the display again, so windows go back out of sight.
-        if let problem = silo.end() { issue = problem }
+        if let problem = PerfBench.time("show.siloEnd", { silo.end() }) { issue = problem }
     }
 
     /// The display and the part clear of the menu bar and Dock, measured before the grid

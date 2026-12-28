@@ -324,6 +324,11 @@ final class LiveSiloSystem: SiloSystem {
     }
 
     func resolve(_ source: Source, avoiding: [any SiloHandle]) throws -> any SiloHandle {
+        try resolve(source, avoiding: avoiding, attempts: 4)
+    }
+
+    /// `attempts` above one waits for a window list that trails a window that just moved.
+    func resolve(_ source: Source, avoiding: [any SiloHandle], attempts: Int) throws -> any SiloHandle {
         guard let binding = source.binding?.window, let app = NSRunningApplication(processIdentifier: binding.processID),
               app.bundleIdentifier == source.bundleID,
               let info = Self.info(binding)
@@ -336,7 +341,7 @@ final class LiveSiloSystem: SiloSystem {
         let taken = avoiding.compactMap { ($0 as? LiveSiloHandle)?.element }
         var matches: [AXUIElement] = []
         // The window list can trail a window that has just moved. Look again before giving up.
-        for attempt in 0..<4 where matches.isEmpty {
+        for attempt in 0..<attempts where matches.isEmpty {
             if attempt > 0 { Thread.sleep(forTimeInterval: 0.05) }
             guard let info = Self.info(binding), let rect = Self.bounds(info) else { break }
             matches = (AX.copy(application, kAXWindowsAttribute) as? [AXUIElement] ?? []).filter { element in
@@ -357,6 +362,16 @@ final class LiveSiloSystem: SiloSystem {
         }
         AXUIElementSetMessagingTimeout(element, 0.5)
         return LiveSiloHandle(app: app, application: application, element: element)
+    }
+
+    /// Raises one window where it is, without staging it. False when Accessibility is off
+    /// or the window cannot be matched with certainty; the caller then asks macOS instead.
+    static func bringForward(_ source: Source) -> Bool {
+        let system = LiveSiloSystem()
+        // The window has not been moved, so one look is enough: a click never waits here.
+        guard system.isTrusted, let handle = try? system.resolve(source, avoiding: [], attempts: 1) else { return false }
+        handle.raise()
+        return true
     }
 
     private static func info(_ binding: WindowBinding) -> [String: Any]? {

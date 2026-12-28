@@ -212,7 +212,12 @@ final class PerfBench {
         try? await Task.sleep(for: .milliseconds(450))
     }
 
+    private var posted = 0.0
+    /// How long a request waited for the main thread before the app began acting on it.
+    func received() { record("dispatch", Self.now - posted) }
+
     private func post(_ request: Request) {
+        posted = Self.now
         NotificationCenter.default.post(name: Self.request, object: request)
     }
 
