@@ -75,8 +75,10 @@ final class CallsignActivator: WindowActivating {
             guard appInFront else { continue }
             if explicitOpen, environment.accessibility.isTrusted, let frame = list.targetWindowFrame {
                 // Activating the app can bring its previous key window back over
-                // an earlier raise. Raise once after activation and verify identity.
-                if !attemptedRaise {
+                // an earlier raise. Raise after activation, verify identity, and raise
+                // again every half second in case the app put its own window back.
+                if !attemptedRaise || (attempt > 0 && attempt % 5 == 0
+                    && !environment.accessibility.focusedWindowMatches(pid: binding.processID, frame: frame)) {
                     attemptedRaise = true
                     raised = environment.accessibility.raiseWindow(pid: binding.processID, frame: frame)
                 }

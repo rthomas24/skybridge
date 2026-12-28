@@ -281,6 +281,16 @@ import Testing
         #expect(rig.desktop.activationRequests.count == 1)
     }
 
+    @Test func raisesAgainWhenTheAppPutsItsOwnWindowBack() async {
+        let rig = Rig()
+        rig.desktop.trusted = true
+        rig.desktop.activationBehaviour = .appOnlyNotWindow
+        rig.desktop.raisesUndone = 1
+        let result = await rig.store.perform(.go(rig.source.callsign), origin: .chrome(control: "desktop.open"))
+        guard case .done = result else { Issue.record("Gave up after one raise"); return }
+        #expect(rig.desktop.raiseCount == 2)
+    }
+
     @Test func activatesAndConfirmsWithoutAccessibility() async {
         let rig = Rig()
         #expect(await go(rig) == .activated)

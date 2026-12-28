@@ -9,6 +9,8 @@ struct SourceStack: View {
     let map: MapModel
     let sources: [Source]
     let current: SourceID?
+    /// The last window asked for is still open but could not be confirmed in front.
+    var unconfirmed = false
     /// False while a saved subset is shown, so other previews do not join it.
     var includesNewWindows = true
     let open: (Source) -> Void
@@ -40,9 +42,10 @@ struct SourceStack: View {
         return ((0..<count).map { CGRect(x: 0, y: CGFloat($0) * (height + 8), width: size.width, height: height) }, true)
     }
 
-    /// The group as opened, plus windows that started previewing since.
+    /// The group as opened, without windows that have closed since, plus windows that
+    /// started previewing since. A minimized or hidden window is still open and stays.
     var members: [Source] {
-        var result = sources
+        var result = sources.filter { connected($0) != nil }
         guard includesNewWindows, !map.capture.isStopped else { return result }
         for source in store.sources where source.binding != nil && source.pixelConsent == .pixelsAllowed
             && !store.privacy.isExcluded(source) && !result.contains(where: { $0.id == source.id }) {
@@ -55,11 +58,14 @@ struct SourceStack: View {
         let items = members
         VStack(spacing: 0) {
             Button(action: back) {
-                Label(current == nil ? "Unconfirmed · Back to grid" : "Back to grid", systemImage: "arrow.backward")
+                Label(unconfirmed ? "Unconfirmed · Back to grid" : "Back to grid", systemImage: "arrow.backward")
                     .font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).frame(height: Self.header).contentShape(Rectangle())
             }
-            GeometryReader { proxy in
+            if items.isEmpty {
+                Text("No open windows").foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else { GeometryReader { proxy in
                 let layout = Self.cells(count: items.count, in: proxy.size)
                 let grid = ZStack(alignment: .topLeading) {
                     ForEach(Array(items.prefix(layout.frames.count).enumerated()), id: \.element.id) { index, original in
@@ -74,7 +80,7 @@ struct SourceStack: View {
                        alignment: .topLeading)
                 if layout.scrolls { ScrollView { grid } } else { grid }
             }
-            .padding(.horizontal, 8).padding(.bottom, 8)
+            .padding(.horizontal, 8).padding(.bottom, 8) }
             if !BrowserTabs.shared.tabs.isEmpty {
                 // Browser tabs share the Stack: a list under the previews, one click each.
                 BrowserTabStrip(compact: true, open: openTab, allowAccess: {})
@@ -96,13 +102,7 @@ struct SourceStack: View {
     }
 
     @ViewBuilder private func cell(_ original: Source) -> some View {
-        if let source = connected(original) {
-            live(source)
-        } else {
-            Label("Window unavailable", systemImage: "macwindow")
-                .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
-        }
+        if let source = connected(original) { live(source) }
     }
 
     private func live(_ source: Source) -> some View {

@@ -105,6 +105,8 @@ final class FakeDesktop: WindowListQuerying, AccessibilityQuerying, ApplicationA
     var readCount = 0
     var raiseCount = 0
     var raiseSucceeds = true
+    /// Raises the app undoes before one finally holds. Nil: raising changes nothing.
+    var raisesUndone: Int?
     var observedPID: Int32?
     private var axHandler: (@MainActor (AXSignal) -> Void)?
     private var workspaceHandler: (@MainActor (WorkspaceSignal) -> Void)?
@@ -147,6 +149,7 @@ final class FakeDesktop: WindowListQuerying, AccessibilityQuerying, ApplicationA
     func focusedWindowMatches(pid: Int32, frame: CGRect) -> Bool { windowTopmost == true }
     func raiseWindow(pid: Int32, frame: CGRect) -> Bool {
         raiseCount += 1
+        if let raisesUndone, raiseCount > raisesUndone { windowTopmost = true }
         return raiseSucceeds
     }
     func startObserving(

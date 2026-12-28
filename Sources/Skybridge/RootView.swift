@@ -151,7 +151,7 @@ struct RootView: View {
                     access = current
                 }
                 defer { tick += 1 }
-                guard tick % 2 == 0 || (current.screenRecording && shared.isEmpty && !auto.paused) else {
+                guard tick % 2 == 0 || session.stackView != nil || (current.screenRecording && shared.isEmpty && !auto.paused) else {
                     try? await Task.sleep(for: .seconds(2))
                     continue
                 }
@@ -250,10 +250,15 @@ struct RootView: View {
             let feedback = await map.activate(source.callsign, control: "desktop.open")
             guard opening == request, !NSApp.isHidden else { return }
             opening = nil
+            let result = OpenResult(confirmed: feedback.isConfirmed, stillOpen: OpenResult.exists(binding))
+            // A closed window leaves the grid and the Stack now, not at the next pass.
+            if result == .closed { await map.refresh() }
+            guard opening == nil, !NSApp.isHidden else { return }
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == binding.processID
             if front || stacked {
                 let panel = stacked ? SourceStack(store: store, map: map, sources: ordered,
-                    current: feedback.isConfirmed ? source.id : nil, includesNewWindows: group == nil,
+                    current: result == .inFront ? source.id : nil,
+                    unconfirmed: result == .unconfirmed, includesNewWindows: group == nil,
                     open: openWindow, openTab: openTab, back: {
                         opening = nil
                         stacked = false
@@ -261,14 +266,19 @@ struct RootView: View {
                     }) : nil
                 session.offerReturn(on: screen, stack: panel)
             }
-            switch feedback {
-            case .needsAttention, .refused:
+            switch result {
+            case .inFront: break
+            case .closed:
+                if !front && !stacked {
+                    session.show()
+                    session.issue = "That window has been closed."
+                }
+            case .unconfirmed:
                 if DesktopAccess.check().accessibility {
                     session.issue = "Couldn’t verify the front window. Check the window title in " + source.appName + "."
                 } else {
                     session.issue = "To open a particular window in " + source.appName + ", allow Accessibility in Permissions."
                 }
-            default: break
             }
         }
     }
@@ -566,6 +576,25 @@ struct RootView: View {
     }
 }
 
+
+/// What came of asking for one window. A window that closed is not a failed check: there
+/// is nothing left to verify, so it must not be reported as one.
+enum OpenResult: Equatable {
+    case inFront, unconfirmed, closed
+
+    init(confirmed: Bool, stillOpen: Bool) {
+        self = !stillOpen ? .closed : confirmed ? .inFront : .unconfirmed
+    }
+
+    static func exists(_ binding: WindowBinding) -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(binding.windowID))
+            as? [[String: Any]] ?? []
+        return list.contains {
+            ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == binding.windowID
+                && ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == binding.processID
+        }
+    }
+}
 
 private extension Optional where Wrapped == CommandFeedback {
     var isConfirmed: Bool {

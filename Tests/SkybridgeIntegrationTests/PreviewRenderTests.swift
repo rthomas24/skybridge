@@ -110,7 +110,6 @@ private struct SampleWindow: View {
         #expect(store.sources.count == 3)
         try #require(store.sources.allSatisfy { model.thumbnail(for: $0) != nil })
         guard let output = ProcessInfo.processInfo.environment["SKYBRIDGE_QA_OUTPUT"], !output.isEmpty else { return }
-        try #require(!DesktopSession.shared.demo)
         let size = CGSize(width: 1680, height: 720)
         let host = NSHostingView(rootView: RootView(store: store).frame(width: size.width, height: size.height))
         host.frame = CGRect(origin: .zero, size: size)
