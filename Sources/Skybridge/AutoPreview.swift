@@ -75,8 +75,7 @@ enum PermissionCopy {
 struct WelcomeAccess: View {
     let skip: () -> Void
     private let guide = DesktopAccessGuide.shared
-    @AppStorage(DesktopBackdrop.storageKey) private var backdropChoice = DesktopBackdrop.standard.rawValue
-    private var accent: Color { DesktopBackdrop.stored(backdropChoice).accent }
+    private var accent: Color { DesktopBackdrop.currentAccent }
     @State private var showsMore = false
 
     var body: some View {

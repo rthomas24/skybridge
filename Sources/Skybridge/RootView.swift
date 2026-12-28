@@ -61,8 +61,7 @@ struct RootView: View {
         if let item = session.expanded, ids.contains(item) { return [item] }
         return ids
     }
-    @AppStorage(DesktopBackdrop.storageKey) private var backdropChoice = DesktopBackdrop.standard.rawValue
-    private var accent: Color { DesktopBackdrop.stored(backdropChoice).accent }
+    private var accent: Color { DesktopBackdrop.currentAccent }
 
     var body: some View {
         ZStack {
@@ -503,6 +502,12 @@ struct RootView: View {
             .popover(isPresented: $showPermissions) {
                 DesktopPermissions(preferred: preferredScope).buttonStyle(.automatic)
             }
+            Button { session.showsSettings.toggle() } label: {
+                Label("Settings", systemImage: "gearshape")
+                    .padding(.horizontal, 13).padding(.vertical, 9).desktopGlass(Capsule())
+            }
+            .fixedSize().help("Change the color scheme (⌘,)")
+            .popover(isPresented: $session.showsSettings) { SettingsPanel() }
             Divider().frame(height: 18).padding(.horizontal, 6)
             Button { session.exit() } label: {
                 Label("Return to Mac", systemImage: "arrow.uturn.backward").padding(.vertical, 9)

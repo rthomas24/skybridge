@@ -178,6 +178,26 @@ private struct SampleWindow: View {
         }
     }
 
+    /// Set SKYBRIDGE_QA_SETTINGS to a folder to export the settings and the grid in each color scheme.
+    @Test func everyColorSchemeDraws() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["SKYBRIDGE_QA_SETTINGS"], !folder.isEmpty else { return }
+        _ = NSApplication.shared
+        let store = WorkspaceStore()
+        let backend = PreviewBackend()
+        let model = MapFeature.install(into: store, backend: backend, discovery: PreviewDiscovery(windows: backend.windows))
+        let before = BackdropChoice.shared.current
+        defer { store.stopCaptureAndPurge(); BackdropChoice.shared.current = before }
+        await model.refresh()
+        for _ in backend.windows { await model.pickWindow() }
+        for _ in 0..<100 where model.frames.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        for backdrop in DesktopBackdrop.allCases {
+            BackdropChoice.shared.current = backdrop
+            try write(SettingsPanel().background(Color(white: 0.13)), CGSize(width: 380, height: 390),
+                      to: folder + "/settings-\(backdrop.rawValue).png")
+            try write(RootView(store: store), CGSize(width: 1440, height: 800), to: folder + "/grid-\(backdrop.rawValue).png")
+        }
+    }
+
     private func write(_ view: some View, _ size: CGSize, to path: String) throws {
         let host = NSHostingView(rootView: view)
         host.appearance = NSAppearance(named: .darkAqua)

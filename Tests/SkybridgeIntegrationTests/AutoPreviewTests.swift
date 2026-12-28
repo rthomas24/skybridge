@@ -188,6 +188,26 @@ import Testing
         #expect(stops[2].red > 0.9 && stops[2].red > stops[2].green && stops[2].green > stops[2].blue)
     }
 
+    @MainActor @Test func theColorSchemeCanChangeAnyTimeAndIsKept() throws {
+        let suite = "Backdrop.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let choice = BackdropChoice(defaults: defaults)
+        #expect(choice.current == .sunset)
+        for backdrop in [DesktopBackdrop.ocean, .graphite, .sunset, .aurora] {
+            choice.current = backdrop
+            #expect(BackdropChoice(defaults: defaults).current == backdrop)
+        }
+    }
+
+    @MainActor @Test func settingsCloseWithTheGrid() {
+        let session = DesktopSession()
+        session.openSettings()
+        #expect(session.showsSettings)
+        session.leave()
+        #expect(!session.showsSettings)
+    }
+
     @Test func thereAreSeveralDistinctBackdropsAndAnUnknownChoiceFallsBack() {
         #expect(DesktopBackdrop.allCases.count >= 3)
         for backdrop in DesktopBackdrop.allCases {

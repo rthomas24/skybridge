@@ -96,8 +96,8 @@ icons belong to their owners, who have no connection to Skybridge and do not end
   open Chrome first and then find the tab.
 - **Workspaces.** Choose the windows that belong together, name them, and switch to them
   with one click.
-- **Backgrounds.** Choose Sunset, Ocean, Aurora or Graphite on the first-open
-  screen or from the Desktop menu.
+- **Color schemes.** Choose Sunset, Ocean, Aurora or Graphite when you first open
+  Skybridge, and change it any time with **Settings** at the top of the grid or ⌘,.
 - **One-click updates.** The downloaded app can check for a new version and install it.
 
 ### Needs attention
@@ -232,7 +232,7 @@ What happens to your data:
   window titles, no tab titles and no list of your windows. Your privacy settings
   and any tasks are kept in
   `~/Library/Application Support/Skybridge/workspace.json`. Named workspaces (a
-  name, a window count and an identifier) and your background choice are kept in
+  name, a window count and an identifier) and your color scheme are kept in
   the app's preferences. Delete the file or the preferences to forget them.
 
 ## Status

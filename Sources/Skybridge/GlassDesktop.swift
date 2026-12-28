@@ -24,8 +24,8 @@ enum DesktopBackdrop: String, CaseIterable, Identifiable {
         }
     }
     var accent: Color { Self.color(accentRGB) }
-    /// The accent for the backdrop the person chose.
-    static var currentAccent: Color { stored(UserDefaults.standard.string(forKey: storageKey)).accent }
+    /// The accent for the backdrop the person chose. Views that read it follow a change.
+    @MainActor static var currentAccent: Color { BackdropChoice.shared.current.accent }
     var name: String { rawValue.capitalized }
 
     static func stored(_ raw: String?) -> DesktopBackdrop {
@@ -58,11 +58,26 @@ enum DesktopBackdrop: String, CaseIterable, Identifiable {
     }
 }
 
+/// The chosen color scheme: the backdrop and the accent that goes with it. Everything on
+/// screen reads it here, so a change shows everywhere at once and is kept for next time.
+@MainActor @Observable
+final class BackdropChoice {
+    static let shared = BackdropChoice()
+    @ObservationIgnored private let defaults: UserDefaults
+    var current: DesktopBackdrop {
+        didSet { defaults.set(current.rawValue, forKey: DesktopBackdrop.storageKey) }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        current = DesktopBackdrop.stored(defaults.string(forKey: DesktopBackdrop.storageKey))
+    }
+}
+
 struct GlassDesktop: View {
     @Environment(\.accessibilityReduceTransparency) private var plain
-    @AppStorage(DesktopBackdrop.storageKey) private var choice = DesktopBackdrop.standard.rawValue
     var body: some View {
-        let backdrop = DesktopBackdrop.stored(choice)
+        let backdrop = BackdropChoice.shared.current
         ZStack {
             backdrop.gradient
             if !plain {
@@ -75,25 +90,72 @@ struct GlassDesktop: View {
     }
 }
 
-/// A small row of swatches. Used on the first-open screen and in the Desktop menu.
+/// A small row of swatches, for the first-open screen.
 struct BackdropPicker: View {
-    @AppStorage(DesktopBackdrop.storageKey) private var choice = DesktopBackdrop.standard.rawValue
+    private let choice = BackdropChoice.shared
     var body: some View {
         HStack(spacing: 10) {
-            Text("Background").font(.callout).foregroundStyle(.secondary)
+            Text("Color scheme").font(.callout).foregroundStyle(.secondary)
             ForEach(DesktopBackdrop.allCases) { backdrop in
-                let selected = DesktopBackdrop.stored(choice) == backdrop
-                Button { choice = backdrop.rawValue } label: {
+                let selected = choice.current == backdrop
+                Button { choice.current = backdrop } label: {
                     Circle().fill(backdrop.gradient).frame(width: 26, height: 26)
                         .overlay(Circle().strokeBorder(.white.opacity(selected ? 1 : 0.3), lineWidth: selected ? 2.5 : 1))
                         .padding(3).contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help(backdrop.name)
-                .accessibilityLabel(backdrop.name + " background")
+                .accessibilityLabel(backdrop.name + " color scheme")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+    }
+}
+
+/// Opened from the button in the header, the app menu, and the menu bar icon.
+struct SettingsPanel: View {
+    private let choice = BackdropChoice.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Settings").font(.title2.bold())
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Color scheme").font(.headline)
+                Text("Sets the background and the highlight color.").font(.callout).foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+                ForEach(DesktopBackdrop.allCases) { card($0) }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(20).frame(width: 380)
+        .preferredColorScheme(.dark)
+    }
+
+    private func card(_ backdrop: DesktopBackdrop) -> some View {
+        let selected = choice.current == backdrop
+        let edge = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return Button { choice.current = backdrop } label: {
+            VStack(spacing: 0) {
+                backdrop.gradient.frame(height: 72)
+                    .overlay(alignment: .bottomTrailing) {
+                        Capsule().fill(backdrop.accent).frame(width: 34, height: 12).padding(10)
+                    }
+                HStack {
+                    Text(backdrop.name).font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(selected ? backdrop.accent : .white.opacity(0.6))
+                }.padding(.horizontal, 12).frame(height: 36).background(.white.opacity(0.08))
+            }
+            .clipShape(edge)
+            .overlay(edge.strokeBorder(selected ? backdrop.accent : .white.opacity(0.16), lineWidth: selected ? 2.5 : 1))
+            .contentShape(edge)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(backdrop.name + " color scheme")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

@@ -12,6 +12,8 @@ final class DesktopSession {
     var issue: String?
     var arranged = false
     var expanded: String?
+    /// The settings open from the grid's header, so this counts only while the grid shows.
+    var showsSettings = false
     var stackView: SourceStack?
     /// The person turned the Stack on and has not turned it off. It is hidden while they are
     /// inside Skybridge and comes back when they go to another app.
@@ -215,6 +217,13 @@ final class DesktopSession {
         if let problem = PerfBench.time("show.siloEnd", { silo.end() }) { issue = problem }
     }
 
+    /// Shows the settings, coming back to the grid first if something else is in front.
+    func openSettings() {
+        guard window?.attachedSheet == nil else { return }
+        if !presenting || stackView != nil || silo.active { show() }
+        showsSettings = true
+    }
+
     @ObservationIgnored private var fitting: Task<Void, Never>?
 
     /// While the menu bar still shows, macOS moves a window that covers the display down below
@@ -264,6 +273,7 @@ final class DesktopSession {
     }
 
     func leave() {
+        showsSettings = false
         awaitingPickerFocus = false
         pickerReturn?.cancel()
         pickerReturn = nil
