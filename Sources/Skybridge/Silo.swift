@@ -143,6 +143,20 @@ enum SiloStep: Equatable {
         return rows[stranger...].map(\.binding).filter(panes.contains)
     }
 
+    /// The order to expect once `windows` have been lifted, the last one first. The window
+    /// list trails that on a busy Mac. macOS puts a lifted window directly beneath the front
+    /// app's window, or at the very front if it belongs to that app.
+    static func lifting(_ windows: [WindowBinding], in rows: [SiloRow], frontPID: Int32?) -> [SiloRow] {
+        var rows = rows
+        for window in windows.reversed() {
+            guard let from = rows.firstIndex(where: { $0.binding == window }) else { continue }
+            let row = rows.remove(at: from)
+            let front = window.processID == frontPID ? nil : rows.firstIndex { $0.binding.processID == frontPID }
+            rows.insert(row, at: front.map { $0 + 1 } ?? 0)
+        }
+        return rows
+    }
+
     /// The front window of the front app.
     static func top(_ rows: [SiloRow], frontPID: Int32?) -> WindowBinding? {
         rows.first { $0.binding.processID == frontPID }?.binding
@@ -195,8 +209,16 @@ final class Silo {
     /// closes macOS can return the window to where it was before, a moment later.
     @ObservationIgnored private var seen: Set<UInt32> = []
     @ObservationIgnored private var placing = 0
-    /// Tries left to bring the split above other windows, and the order they were spent on.
+    /// Tries spent on bringing the split above other windows, the order the last one was made
+    /// in, and how many more looks the list gets to show what came of it.
     @ObservationIgnored private var lifts = 0
+    @ObservationIgnored private var liftWait = 0
+    private static let liftLooks = 3
+    /// The order at the last look, and for how many looks it has been the same. Only a change
+    /// after a calm moment is somebody else's and worth new tries: each try changes the order.
+    @ObservationIgnored private var order: [UInt32] = []
+    @ObservationIgnored private var calm = 0
+    private static let calmLooks = 8
     @ObservationIgnored private var paused = false
     /// Quick looks left after a change of a split. An app that comes forward brings its other
     /// windows along a moment later, and they should not stay in view.
@@ -307,6 +329,7 @@ final class Silo {
         placing = 0
         missing = 0
         lifts = 0
+        lifted = []
         if max(before.count, panes.count) > 1, !Set(before).isDisjoint(with: panes) {
             // Partly the same windows. A dialog that opened over one of them stays with it.
             known = known.union(before.map(\.windowID)).subtracting(panes.map(\.windowID))
@@ -323,10 +346,12 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
             return
         }
         // Only those that something covers: one that is up already keeps its dialogs above it.
-        let covered = SiloStep.covered(panes, in: system.rows(), backdrop: surface.backdropID, known: known)
-        for window in covered where window != binding { staged[window]?.handle.lift() }
+        let now = system.rows()
+        let front = now.filter { $0.binding == binding } + now.filter { $0.binding != binding }
+        let covered = SiloStep.covered(panes, in: front, backdrop: surface.backdropID, known: known).filter { $0 != binding }
+        for window in covered.reversed() { staged[window]?.handle.lift() }
         if overlaps { staged[binding]?.handle.lift() }
-        cover(system.rows())
+        cover(SiloStep.lifting(covered, in: front, frontPID: binding.processID))
     }
 
     /// The backdrop goes directly beneath the lowest window on the stage.
@@ -504,20 +529,27 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
     /// Command-Tab brings all windows of an app forward.
     private func lift(_ windows: [WindowBinding], _ rows: [SiloRow]) {
         let order = rows.map(\.id)
-        if order != lifted { lifts = min(lifts, 1); lifted = order }
+        // The list may not show the last try yet. Asking again would mix up the order.
+        if order == lifted, liftWait > 0 { liftWait -= 1; return }
+        lifted = order
+        liftWait = Self.liftLooks
         lifts += 1
         switch lifts {
         case 1, 2:
             for window in windows.reversed() { staged[window]?.handle.lift() }
             // Where windows overlap, the one in use stays on top.
             if overlaps, let current { staged[current]?.handle.lift() }
+            // Not read again: a list from before the lift would put the backdrop above
+            // windows of the split.
+            cover(SiloStep.lifting(windows, in: rows, frontPID: system.frontPID))
         case 3:
             // An app that does not come up unless it is asked to be in front.
-            for window in windows.reversed() where window != current { staged[window]?.handle.raise() }
+            let others = windows.filter { $0 != current }
+            for window in others.reversed() { staged[window]?.handle.raise() }
             if let current { staged[current]?.handle.raise(); arriving = Self.patience }
-        default: break
+            cover(SiloStep.lifting([current].compactMap { $0 } + others, in: rows, frontPID: nil))
+        default: cover(rows)
         }
-        cover(system.rows())
     }
 
     /// One look at the window order. Runs a few times a second and on every app switch.
@@ -525,6 +557,13 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
         guard active, !paused, let surface, surface.isOnActiveSpace else { return }
         let rows = system.rows()
         let ids = Set(rows.map(\.id))
+        if rows.map(\.id) == order {
+            calm += 1
+        } else {
+            if calm >= Self.calmLooks { lifts = 0 }
+            order = rows.map(\.id)
+            calm = 0
+        }
         if ids != seen {
             seen = ids
             placing = Self.placingLooks
@@ -555,7 +594,7 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
         previousTop = top ?? previousTop
         if case .lost = step {} else { missing = 0 }
         switch step {
-        case .nothing: lifts = 0
+        case .nothing: lifts = 0; liftWait = 0
         case .cover: cover(rows)
         case .lift(let windows): lift(windows, rows)
         case .focus(let window): current = window

@@ -28,15 +28,20 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         }
         func raise() { desktop.front(self) }
         func lift() {
+            desktop.lifts += 1
             guard !desktop.refusesToLift else { return }
-            desktop.order.removeAll { $0 == binding.windowID }
-            desktop.order.insert(binding.windowID, at: 0)
+            // As macOS does: beneath the front app's window, unless it is that app's own.
+            let front = desktop.order.filter { $0 != binding.windowID }.firstIndex { id in
+                desktop.windows.contains { $0.binding.windowID == id && $0.binding.processID == desktop.frontPID }
+            }
+            let place = desktop.frontPID == binding.processID ? 0 : front.map { $0 + 1 } ?? 0
+            desktop.move(binding.windowID, to: place)
         }
     }
 
     static let backdrop: UInt32 = 999
     var windows: [Window] = []
-    var order: [UInt32] = []
+    var order: [UInt32] = [] { didSet { if listed != nil, order != oldValue { late.append(order) } } }
     var isTrusted = true
     var frontPID: Int32?
     var isOnActiveSpace = true
@@ -44,7 +49,16 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
     var refuses: Set<UInt32> = []
     var isClosed = false
     var refusesToLift = false
+    var lifts = 0
     var showsDrop = false
+    /// What the window list still says while the Mac is busy. Nil when it keeps up.
+    var listed: [UInt32]?
+    /// The orders that the list has yet to show.
+    private var late: [[UInt32]] = []
+    func trail() { listed = order; late = [] }
+    func catchUp(_ steps: Int) {
+        for _ in 0..<min(steps, late.count) { listed = late.removeFirst() }
+    }
     func showDrop(_ shows: Bool) { showsDrop = shows }
 
     func add(_ pid: Int32, _ id: UInt32, _ rect: CGRect = CGRect(x: 10, y: 40, width: 600, height: 400)) -> Window {
@@ -53,9 +67,14 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         order.insert(id, at: 0)
         return window
     }
+    /// In one step: a window that moves is never missing from the list.
+    func move(_ id: UInt32, to place: Int) {
+        var next = order.filter { $0 != id }
+        next.insert(id, at: place)
+        order = next
+    }
     func front(_ window: Window) {
-        order.removeAll { $0 == window.binding.windowID }
-        order.insert(window.binding.windowID, at: 0)
+        move(window.binding.windowID, to: 0)
         frontPID = window.binding.processID
     }
     func close(_ window: Window) {
@@ -66,7 +85,7 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
     var showing: [UInt32] { Array(order.prefix { $0 != Self.backdrop }) }
 
     func rows() -> [SiloRow] {
-        order.map { id in
+        (listed ?? order).map { id in
             SiloRow(binding: windows.first { $0.binding.windowID == id }?.binding
                 ?? WindowBinding(processID: 1, windowID: id))
         }
@@ -78,8 +97,8 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
     }
     func open(on screen: NSScreen, visible: CGRect) { coverEverything() }
     func cover(below window: UInt32) {
-        order.removeAll { $0 == Self.backdrop }
-        order.insert(Self.backdrop, at: order.firstIndex(of: window).map { $0 + 1 } ?? 0)
+        let others = order.filter { $0 != Self.backdrop }
+        move(Self.backdrop, to: others.firstIndex(of: window).map { $0 + 1 } ?? 0)
     }
     func coverEverything() {
         order.removeAll { $0 == Self.backdrop }
@@ -417,6 +436,68 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         #expect(Set(desktop.showing) == [11, 21, 31, 41] && silo.current == windows[0].binding)
     }
 
+    /// On a busy Mac the window list trails what Skybridge has just done. The backdrop was
+    /// then put above windows of the split, a different one at every look, for seconds.
+    @Test(arguments: [3, 4]) func aLateWindowListDoesNotMakeTheSplitFlicker(count: Int) {
+        let desktop = FakeDesktop()
+        let (silo, windows, _) = four(desktop)
+        if count == 3 { silo.takeOut(windows[1].binding); silo.check() }
+        let panes = Set(silo.split.windows.map(\.windowID))
+        #expect(panes.count == count)
+        // Seen live: one window of the split was left beneath the backdrop.
+        desktop.order = (count == 4 ? [41, 11, 21] : [41, 11]) + [FakeDesktop.backdrop, 31, 51] + (count == 3 ? [21] : [])
+        var orders = [desktop.order]
+        for _ in 0..<40 {
+            desktop.listed = desktop.order
+            silo.check()
+            orders.append(desktop.order)
+        }
+        #expect(orders.dropFirst(2).allSatisfy { Set($0.prefix(count)) == panes && $0[count] == FakeDesktop.backdrop })
+        #expect(zip(orders, orders.dropFirst()).filter { $0 != $1 }.count <= 2)
+    }
+
+    /// The list catches up a part of the way, by chance, while windows are dropped in.
+    @Test func windowsDroppedInOnABusyMacSettle() {
+        for seed in 1...300 {
+            var random = UInt64(seed) &* 0x9E37_79B9_7F4A_7C15
+            func chance(_ count: Int) -> Int {
+                random = random &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return Int((random >> 33) % UInt64(count))
+            }
+            let desktop = FakeDesktop()
+            let windows = (1...5).map { desktop.add(Int32($0), UInt32($0 * 10 + 1)) }
+            let (silo, sources) = start(desktop, windows)
+            desktop.trail()
+            for (index, x, y) in [(1, 0.9, 0.5), (2, 0.9, 0.9), (3, 0.1, 0.9)] {
+                let point = CGPoint(x: stage.minX + stage.width * x, y: stage.minY + stage.height * y)
+                silo.split(with: sources[index], silo.drop(of: windows[index].binding, at: point)!)
+                var orders: [[UInt32]] = []
+                for _ in 0..<50 { desktop.catchUp(chance(5)); silo.check(); orders.append(desktop.order) }
+                let panes = windows.prefix(index + 1).map(\.binding.windowID)
+                #expect(silo.split.count == index + 1 && silo.current == windows[index].binding, "seed \(seed)")
+                #expect(Set(desktop.showing) == Set(panes), "seed \(seed)")
+                #expect(Set(orders.dropFirst(20)).count == 1, "seed \(seed), \(index + 1) windows")
+            }
+        }
+    }
+
+    /// Another app that keeps coming between must not be fought for ever, but once it has
+    /// been calm the split is put in order again.
+    @Test func theSplitStopsTryingAndTriesAgainAfterACalmMoment() {
+        let desktop = FakeDesktop()
+        let (silo, _, _) = four(desktop)
+        desktop.lifts = 0
+        for look in 0..<60 {
+            desktop.order = look % 2 == 0 ? [41, 51, 11, 21, 31, FakeDesktop.backdrop] : [41, 51, 21, 11, 31, FakeDesktop.backdrop]
+            silo.check()
+        }
+        #expect(desktop.lifts <= 6)
+        for _ in 0..<12 { silo.check() }
+        desktop.order = [41, 11, 51, 21, 31, FakeDesktop.backdrop]
+        for _ in 0..<6 { silo.check() }
+        #expect(Set(desktop.showing) == [11, 21, 31, 41])
+    }
+
     @Test func anAppThatOnlyComesUpInFrontIsStillShown() {
         let desktop = FakeDesktop()
         let a = desktop.add(1, 11), other = desktop.add(3, 31), b = desktop.add(2, 21)
@@ -424,7 +505,7 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         drop(silo, sources[1], 0.9, 0.5)
         desktop.refusesToLift = true
         desktop.order = [21, other.binding.windowID, 11, FakeDesktop.backdrop]
-        for _ in 0..<8 { silo.check() }
+        for _ in 0..<12 { silo.check() }
         #expect(Set(desktop.showing) == [11, 21] && desktop.frontPID == 2 && silo.current == b.binding)
     }
 
