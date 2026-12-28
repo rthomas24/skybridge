@@ -236,9 +236,7 @@ final class DesktopSession {
     @ObservationIgnored private var desktopArea: (display: CGRect, visible: CGRect)?
 
     private func clearArea(of screen: NSScreen) -> CGRect {
-        // The Dock grows and shrinks as apps open and close, so respect the tighter answer.
-        guard let area = desktopArea, area.display == screen.frame else { return screen.visibleFrame }
-        return area.visible.intersection(screen.visibleFrame)
+        DesktopArea.clear(display: screen.frame, reported: screen.visibleFrame, measured: desktopArea)
     }
 
     /// The Dock and menu bar coming back also count as a screen change. Only a different
@@ -331,14 +329,15 @@ final class DesktopSession {
         leave()
         window?.orderBack(nil)
         do {
-            try tiler.arrange(windows, on: screen, focus: focus)
+            // The grid has only just closed, so macOS may still report the Dock as hidden.
+            try tiler.arrange(windows, on: screen, visible: clearArea(of: screen), focus: focus)
         } catch {
             issue = error.localizedDescription
             show()
         }
         arranged = tiler.hasLayout
         if arranged {
-            let bounds = screen.visibleFrame
+            let bounds = clearArea(of: screen)
             let panel = NSPanel(contentRect: CGRect(x: bounds.midX - 168, y: bounds.maxY - 62,
                                                     width: 336, height: 52),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -380,6 +379,16 @@ final class DesktopSession {
         AppDelegate.store?.stopCaptureAndPurge()
         leave()
         NSApp.hide(nil)
+    }
+}
+
+enum DesktopArea {
+    /// The part of a display clear of the menu bar and Dock. The Dock grows and shrinks as
+    /// apps open and close, so the tighter of macOS's answer now and the one measured before
+    /// the grid opened holds.
+    static func clear(display: CGRect, reported: CGRect, measured: (display: CGRect, visible: CGRect)?) -> CGRect {
+        guard let measured, measured.display == display else { return reported }
+        return measured.visible.intersection(reported)
     }
 }
 

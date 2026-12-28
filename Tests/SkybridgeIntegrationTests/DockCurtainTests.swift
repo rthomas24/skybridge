@@ -70,4 +70,21 @@ import Testing
         await GridFit.settle(looks: short) { looksAfterLeaving += 1; return nil } set: { _ in Issue.record("moved") }
         #expect(looksAfterLeaving == 1)
     }
+
+    /// Seen live: arranged windows ran under the Dock, because macOS still reported it as
+    /// hidden just after the grid closed.
+    @Test func arrangedWindowsStayClearOfTheDockJustAfterTheGrid() throws {
+        let visible = CGRect(x: 0, y: 65, width: 1920, height: 985)
+        let area = DesktopArea.clear(display: display, reported: display, measured: (display, visible))
+        #expect(area == visible)
+        for count in 2...4 {
+            let frames = try TileGrid.frames(count: count, visible: area, primaryHeight: display.height)
+            #expect(frames.allSatisfy { $0.maxY <= display.height - visible.minY })
+        }
+        // A Dock that has grown since, and a display that was not measured.
+        let taller = CGRect(x: 0, y: 90, width: 1920, height: 960)
+        #expect(DesktopArea.clear(display: display, reported: taller, measured: (display, visible)) == taller)
+        let other = CGRect(x: 1920, y: 0, width: 1000, height: 800)
+        #expect(DesktopArea.clear(display: other, reported: other, measured: (display, visible)) == other)
+    }
 }

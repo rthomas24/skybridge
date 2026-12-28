@@ -115,9 +115,9 @@ final class WindowTiler {
 
     func restore() throws { try transaction.restore() }
 
-    func arrange(_ sources: [Source], on screen: NSScreen, focus: Bool = false) throws {
+    func arrange(_ sources: [Source], on screen: NSScreen, visible: CGRect, focus: Bool = false) throws {
         guard let primary = NSScreen.screens.first else { throw TileFailure("No display found.") }
-        let destinations = try TileGrid.frames(count: sources.count, visible: screen.visibleFrame,
+        let destinations = try TileGrid.frames(count: sources.count, visible: visible,
                                                primaryHeight: primary.frame.height, focus: focus)
         guard AXIsProcessTrusted() else {
             throw TileFailure("Allow Skybridge in System Settings → Privacy & Security → Accessibility to arrange real windows.")
