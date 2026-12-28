@@ -460,10 +460,32 @@ struct RootView: View {
             for window in left where !(await TabLoans.shared.giveBack(window)) { stayed = true }
             movingTab = false
             silo.resume()
-            if stayed { silo.say("That tab could not go back to its old window, so it keeps its own.") }
+            if stayed { silo.say(Self.tabStays) }
             BrowserTabs.shared.refresh(apps: apps)
         }
     }
+
+    /// The tab goes back first, so that focus moves only once.
+    private func takeOutTab(_ window: WindowBinding) {
+        let silo = session.silo
+        movingTab = true
+        silo.pause()
+        Task {
+            let returned = await TabLoans.shared.giveBack(window)
+            movingTab = false
+            if silo.showsSplit {
+                silo.unpause()
+                silo.takeOut(window)
+            } else {
+                // It was waiting behind a window opened alone, which gets the focus back.
+                silo.takeOut(window)
+                silo.resume()
+            }
+            if !returned { silo.say(Self.tabStays) }
+            BrowserTabs.shared.refresh(apps: apps)
+        }
+    }
+    private static let tabStays = "That tab could not go back to its old window, so it keeps its own."
 
     /// Gives a tab its own window and lets go of that at `point` on the stage.
     private func split(with tab: BrowserTab, at point: CGPoint) {
@@ -537,7 +559,8 @@ struct RootView: View {
             },
             add: { source in Attention.shared.acknowledge(source); opening = nil; silo.add(source) },
             takeOut: { source in
-                if let window = source.binding?.window { silo.takeOut(window); returnTabs() }
+                guard let window = source.binding?.window, !movingTab else { return }
+                if TabLoans.shared.holds(window) { takeOutTab(window) } else { silo.takeOut(window) }
             },
             save: {
                 let sources = silo.split.windows.compactMap { sourceOnStage($0) }.compactMap { store.source($0) }

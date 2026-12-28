@@ -41,7 +41,7 @@ final class TabLoans {
         guard let app = NSRunningApplication(processIdentifier: tab.processID) else {
             throw TileFailure("\(tab.appName) is no longer open.")
         }
-        let before = Set(open())
+        let before = Set(open()), old = BrowserTabs.windows(of: tab.processID)
         let selected = found.strip.first { BrowserTabs.isSelected($0) }
         let element = found.strip[found.index]
         AXUIElementPerformAction(element, kAXPressAction as CFString)
@@ -59,7 +59,9 @@ final class TabLoans {
               let window = fresh.first else { throw refusal }
         // The window it left goes back to the page it was showing.
         if let selected, !CFEqual(selected, element) { AXUIElementPerformAction(selected, kAXPressAction as CFString) }
-        if let own = BrowserTabs.newWindow(of: tab.processID, besides: found.window, frame: Self.frame(window)) {
+        // The browser describes its new window a moment after showing it.
+        var own: AXUIElement?
+        if await Self.wait({ own = BrowserTabs.newWindow(of: tab.processID, besides: old); return own != nil }), let own {
             loans[window] = Loan(tab: AXUIElementBox(own), home: AXUIElementBox(found.window))
         }
         return window
@@ -103,10 +105,6 @@ final class TabLoans {
             try? await Task.sleep(for: .milliseconds(20))
         }
         return ready()
-    }
-
-    private static func frame(_ window: WindowBinding) -> CGRect? {
-        LiveSiloSystem().neighbors().first { $0.binding == window }?.frame
     }
 
     private static func binding(of window: AXUIElement, in system: LiveSiloSystem, processID: Int32) -> WindowBinding? {

@@ -198,6 +198,9 @@ final class Silo {
     /// Tries left to bring the split above other windows, and the order they were spent on.
     @ObservationIgnored private var lifts = 0
     @ObservationIgnored private var paused = false
+    /// Quick looks left after a change of a split. An app that comes forward brings its other
+    /// windows along a moment later, and they should not stay in view.
+    @ObservationIgnored private var brisk = 0
     /// The windows on the stage when it was last put in order.
     @ObservationIgnored private var shown: [WindowBinding] = []
     @ObservationIgnored private var lifted: [UInt32] = []
@@ -311,8 +314,10 @@ final class Silo {
             known = rows.subtracting(panes.map(\.windowID))
         }
         previousTop = binding
+        previousTop = binding
+        brisk = panes.count > 1 ? 25 : 0
         arriving = Self.patience
-        PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
+PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
         guard panes.count > 1, let surface else {
             PerfBench.time("silo.cover") { surface?.cover(below: binding.windowID) }
             return
@@ -485,9 +490,10 @@ final class Silo {
         guard active, split.contains(window) else { return }
         notice = nil
         let shows = showsSplit
-        // Work goes on in the window that was in use, or in one that grew.
+        // Work goes on in the window that was in use, or in the one used before it.
         let rest = split.removing(window)
-        let next = current == window ? rest.windows.first : current
+        let used = system.rows().map(\.binding).first(where: rest.contains) ?? rest.windows.first
+        let next = current == window ? used : current
         split = rest.count > 1 ? rest : SplitLayout()
         guard shows, let next else { return }
         show(next)
@@ -536,8 +542,9 @@ final class Silo {
             } else {
                 arriving -= 1
                 // An app coming forward can put its previous window back on top. Ask once more.
-                if arriving == Self.patience / 2 { staged[current]?.handle.raise() }
-                cover(rows)
+                if arriving == Self.patience / 2 || (showsSplit && arriving == Self.patience - 3) { staged[current]?.handle.raise() }
+                let covered = showsSplit ? SiloStep.covered(layout.windows, in: rows, backdrop: surface.backdropID, known: known) : []
+                if covered.isEmpty { cover(rows) } else { lift(covered, rows) }
                 previousTop = top
                 return
             }
@@ -573,8 +580,9 @@ final class Silo {
         watcher = Task { [weak self] in
             while !Task.isCancelled {
                 // Look quickly while an app is still coming forward.
-                try? await Task.sleep(for: .milliseconds(self?.settled == false ? 40 : 200))
+                try? await Task.sleep(for: .milliseconds(self?.settled == false || (self?.brisk ?? 0) > 0 ? 40 : 200))
                 guard !Task.isCancelled, let self else { return }
+                if self.brisk > 0 { self.brisk -= 1 }
                 self.check()
             }
         }

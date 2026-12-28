@@ -190,16 +190,14 @@ final class BrowserTabs {
 
     static func isSelected(_ tab: AXUIElement) -> Bool { (copy(tab, kAXValueAttribute) as? NSNumber)?.boolValue == true }
 
-    /// The window at this place that holds a single tab.
-    static func newWindow(of processID: Int32, besides old: AXUIElement, frame wanted: CGRect?) -> AXUIElement? {
-        guard let wanted else { return nil }
-        let hits = windows(of: processID).filter { window in
-            !CFEqual(window, old) && frame(window).map { TileGrid.matches($0, wanted) } == true && tabElements(in: window)?.count == 1
-        }
-        return hits.count == 1 ? hits[0] : nil
+    /// The one window that is not among `old`, once it shows its single tab.
+    static func newWindow(of processID: Int32, besides old: [AXUIElement]) -> AXUIElement? {
+        let hits = windows(of: processID).filter { window in !old.contains { CFEqual($0, window) } }
+        guard hits.count == 1, let window = hits.first, tabElements(in: window)?.count == 1 else { return nil }
+        return window
     }
 
-    private nonisolated static func windows(of pid: Int32) -> [AXUIElement] {
+    nonisolated static func windows(of pid: Int32) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.3)
         return (copy(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).filter {
