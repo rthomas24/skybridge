@@ -30,13 +30,6 @@ struct SourceStack: View {
     /// Space kept to the menu bar, the Dock and the edge of the screen.
     static let margin: CGFloat = 24
 
-    /// Where the Stack opens: upper right of the area clear of the menu bar and Dock.
-    static func initialFrame(count: Int, in area: CGRect) -> CGRect {
-        let size = initialSize(count: count, available: area.size)
-        return CGRect(x: area.maxX - size.width - 12, y: area.maxY - size.height - margin,
-                      width: size.width, height: size.height)
-    }
-
     /// The size the Stack opens at before the person resizes it.
     static func initialSize(count: Int, available: CGSize) -> CGSize {
         let rows = CGFloat(max(1, count))

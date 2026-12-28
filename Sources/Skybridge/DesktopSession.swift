@@ -15,7 +15,63 @@ final class DesktopSession {
     var stackView: SourceStack?
     /// The person turned the Stack on and has not turned it off. It is hidden while they are
     /// inside Skybridge and comes back when they go to another app.
-    var stackOn = false
+    var stackOn = false {
+        didSet { if oldValue, !stackOn { releaseStackSpace() } }
+    }
+    @ObservationIgnored let stackSpace = StackSpace()
+    @ObservationIgnored private var stackWidth = StackLayout.width
+    @ObservationIgnored private var stackKeeper: Task<Void, Never>?
+
+    /// Keeps the Stack in its section and other windows out of it, while it is showing.
+    private func keepStackSpace() {
+        stackKeeper?.cancel()
+        stackKeeper = Task { [weak self] in
+            var first = true
+            while !Task.isCancelled {
+                guard let self, let window = self.window, self.stackView != nil else { return }
+                var again = false
+                if window.isVisible, window.isOnActiveSpace, !self.screenAway, !NSApp.isHidden,
+                   !window.inLiveResize, NSEvent.pressedMouseButtons == 0,
+                   let screen = window.screen, let primary = NSScreen.screens.first {
+                    let area = self.clearArea(of: screen)
+                    self.stackWidth = window.frame.width
+                    let column = StackLayout.column(in: area, width: self.stackWidth)
+                    if !TileGrid.matches(window.frame, column) { window.setFrame(column, display: true) }
+                    self.stackFrame = column
+                    let height = primary.frame.height
+                    again = self.stackSpace.look(
+                        space: StackLayout.flip(StackLayout.remainder(of: area, column: column), primaryHeight: height),
+                        display: StackLayout.flip(screen.frame, primaryHeight: height), settled: first)
+                }
+                // The first round moves what is there already; later ones wait for windows to rest.
+                if !again { first = false }
+                try? await Task.sleep(for: .milliseconds(again ? 10 : 250))
+            }
+        }
+    }
+
+    private func releaseStackSpace() {
+        stackKeeper?.cancel()
+        stackKeeper = nil
+        stackSpace.release()
+        confirmStackSpace()
+    }
+
+    /// Checks twice, shortly after windows were put back, that they stayed there.
+    func confirmStackSpace() {
+        Task { [weak self] in
+            var failed = 0
+            for _ in 0..<2 {
+                try? await Task.sleep(for: StackSpace.settling)
+                failed = self?.stackSpace.confirm() ?? 0
+            }
+            self?.reportNotPutBack(failed)
+        }
+    }
+
+    private func reportNotPutBack(_ failed: Int) {
+        if failed > 0 { issue = failed == 1 ? "One window could not be put back." : "\(failed) windows could not be put back." }
+    }
     var presenting: Bool { original != nil }
     /// True from lock, sleep or a user switch until the person is back. Previews that
     /// start by default must not start while nobody is looking.
@@ -125,6 +181,8 @@ final class DesktopSession {
         pickerReturn?.cancel()
         if stackView != nil, let window { stackFrame = window.frame }
         stackView = nil
+        // Windows keep their places while the Stack is only hidden.
+        stackKeeper?.cancel()
         window?.level = .normal
         window?.isMovableByWindowBackground = false
         window?.isMovable = false
@@ -215,15 +273,19 @@ final class DesktopSession {
             if stackView != nil { stackFrame = window.frame }
             stackView = stack
             window.level = .floating
-            window.isMovable = true
-            window.isMovableByWindowBackground = true
+            // With Accessibility the Stack has its own section. Without it nothing can move
+            // other windows, so it floats and the person can drag it out of the way.
+            let fixed = stackSpace.isTrusted
+            window.isMovable = !fixed
+            window.isMovableByWindowBackground = !fixed
             window.styleMask.insert(.resizable)
             window.minSize = SourceStack.minimumSize
-            let frame = stackFrame.flatMap { $0.intersects(bounds) ? $0 : nil }
-                ?? SourceStack.initialFrame(count: stack.members.count, in: bounds)
+            let column = StackLayout.column(in: bounds, width: stackWidth)
+            let frame = fixed ? column : stackFrame.flatMap { $0.intersects(bounds) ? $0 : nil } ?? column
             window.setFrame(frame, display: true)
             stackFrame = frame
             window.orderFrontRegardless()
+            if fixed { keepStackSpace() }
             return
         }
         window?.orderBack(nil)

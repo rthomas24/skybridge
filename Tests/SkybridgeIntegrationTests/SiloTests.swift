@@ -267,15 +267,6 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         #expect(a.rect.origin == stage.origin)
     }
 
-    @Test func theStackOpensClearOfTheMenuBarAndDock() {
-        for area in [CGRect(x: 0, y: 70, width: 1920, height: 980), CGRect(x: -1440, y: 34, width: 1440, height: 840)] {
-            for count in [1, 3, 15] {
-                let frame = SourceStack.initialFrame(count: count, in: area)
-                #expect(area.insetBy(dx: 12, dy: SourceStack.margin).contains(frame))
-            }
-        }
-    }
-
     @Test func theStackComesBackOnlyOutsideSkybridge() {
         func applies(on: Bool = true, grid: Bool = true, busy: Bool = false, us: Bool = false, app: Bool = true) -> Bool {
             StackReturn.applies(on: on, onGrid: grid, busy: busy, skybridgeInFront: us, ordinaryAppInFront: app)
