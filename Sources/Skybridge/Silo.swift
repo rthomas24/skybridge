@@ -342,11 +342,16 @@ final class LiveSiloSystem: SiloSystem {
 
     func resolve(_ source: Source, avoiding: [any SiloHandle]) throws -> any SiloHandle {
         guard let binding = source.binding?.window, let app = NSRunningApplication(processIdentifier: binding.processID),
-              app.bundleIdentifier == source.bundleID,
-              let info = Self.info(binding)
+              app.bundleIdentifier == source.bundleID
         else { throw TileFailure("That window is no longer available.") }
+        return try resolve(binding, app: app, name: source.appName, avoiding: avoiding)
+    }
+
+    private func resolve(_ binding: WindowBinding, app: NSRunningApplication, name: String,
+                         avoiding: [any SiloHandle]) throws -> any SiloHandle {
+        guard let info = Self.info(binding) else { throw TileFailure("That window is no longer available.") }
         guard info[kCGWindowIsOnscreen as String] as? Bool == true else {
-            throw TileFailure("\(source.appName)’s window is minimized, hidden or on another Space.")
+            throw TileFailure("\(name)’s window is minimized, hidden or on another Space.")
         }
         let application = AXUIElementCreateApplication(binding.processID)
         AXUIElementSetMessagingTimeout(application, 0.5)
@@ -366,11 +371,11 @@ final class LiveSiloSystem: SiloSystem {
         }
         guard matches.count == 1, let element = matches.first else {
             throw TileFailure(matches.isEmpty
-                ? "\(source.appName) did not let Skybridge reach that window."
-                : "\(source.appName) has windows that Skybridge can’t tell apart. Move one of them and try again.")
+                ? "\(name) did not let Skybridge reach that window."
+                : "\(name) has windows that Skybridge can’t tell apart. Move one of them and try again.")
         }
         if AX.copy(element, "AXFullScreen") as? Bool == true {
-            throw TileFailure("\(source.appName) is in full screen. Leave full screen to work on it here.")
+            throw TileFailure("\(name) is in full screen. Leave full screen to work on it here.")
         }
         AXUIElementSetMessagingTimeout(element, 0.5)
         return LiveSiloHandle(app: app, application: application, element: element)
@@ -457,6 +462,31 @@ final class LiveSiloHandle: SiloHandle {
             NSApp?.yieldActivation(to: app)
             app.activate()
         }
+    }
+}
+
+// MARK: Beside the Stack
+
+extension LiveSiloSystem: StackSpaceSystem {
+    var pointerIsDown: Bool { NSEvent.pressedMouseButtons != 0 }
+
+    func neighbors() -> [StackNeighbor] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                              kCGNullWindowID) as? [[String: Any]] ?? []
+        let own = ProcessInfo.processInfo.processIdentifier
+        return list.compactMap { item in
+            guard item[kCGWindowLayer as String] as? Int == 0,
+                  (item[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0,
+                  let rect = Self.bounds(item), rect.width >= 100, rect.height >= 60,
+                  let binding = Self.binding(item), binding.processID != own else { return nil }
+            return StackNeighbor(binding: binding, frame: rect)
+        }
+    }
+
+    func handle(for binding: WindowBinding, avoiding: [any SiloHandle]) -> (any SiloHandle)? {
+        guard let app = NSRunningApplication(processIdentifier: binding.processID),
+              app.activationPolicy == .regular else { return nil }
+        return try? resolve(binding, app: app, name: app.localizedName ?? "", avoiding: avoiding)
     }
 }
 
