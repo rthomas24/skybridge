@@ -140,6 +140,28 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         #expect(a.rect == original)
     }
 
+    @Test func aWindowHeldByADialogMovesToTheStageWhenItCloses() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11)
+        let original = a.rect
+        a.stuck = true
+        desktop.order.insert(50, at: 0)
+        let (silo, _) = start(desktop, [a])
+        for _ in 0..<3 { silo.check() }
+        #expect(a.rect == original)
+        a.stuck = false
+        desktop.order.removeAll { $0 == 50 }
+        silo.check()
+        #expect(stage.contains(a.rect))
+        // From then on it is the person's to move.
+        a.rect.origin = CGPoint(x: 0, y: 0)
+        desktop.order.append(60)
+        silo.check()
+        #expect(a.rect.origin == .zero)
+        silo.end()
+        #expect(a.rect == original)
+    }
+
     @Test func dialogsStayOnTheStageButOldWindowsDoNot() {
         let desktop = FakeDesktop()
         let sibling = desktop.add(1, 12), a = desktop.add(1, 11)
@@ -243,6 +265,39 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         a.minimum = CGSize(width: 1600, height: 950)
         _ = start(desktop, [a])
         #expect(a.rect.origin == stage.origin)
+    }
+
+    @Test func theStackOpensClearOfTheMenuBarAndDock() {
+        for area in [CGRect(x: 0, y: 70, width: 1920, height: 980), CGRect(x: -1440, y: 34, width: 1440, height: 840)] {
+            for count in [1, 3, 15] {
+                let frame = SourceStack.initialFrame(count: count, in: area)
+                #expect(area.insetBy(dx: 12, dy: SourceStack.margin).contains(frame))
+            }
+        }
+    }
+
+    @Test func theStackComesBackOnlyOutsideSkybridge() {
+        func applies(on: Bool = true, grid: Bool = true, busy: Bool = false, us: Bool = false, app: Bool = true) -> Bool {
+            StackReturn.applies(on: on, onGrid: grid, busy: busy, skybridgeInFront: us, ordinaryAppInFront: app)
+        }
+        #expect(applies())
+        #expect(!applies(on: false) && !applies(grid: false) && !applies(busy: true) && !applies(us: true))
+        // A password or permission prompt is not another app the person went to.
+        #expect(!applies(app: false))
+    }
+
+    @Test func theWayBackIsOnlyOfferedOutsideSkybridge() throws {
+        let screen = try #require(NSScreen.main)
+        let desktop = FakeDesktop()
+        let session = DesktopSession()
+        session.silo.begin(stage: stage, surface: desktop, members: { [] })
+        session.offerReturn(on: screen)
+        #expect(!session.offeringReturn)
+        session.silo.end()
+        session.offerReturn(on: screen)
+        #expect(session.offeringReturn)
+        session.show()
+        #expect(!session.offeringReturn)
     }
 
     @Test func theStageAndTheSwitcherDoNotOverlap() {

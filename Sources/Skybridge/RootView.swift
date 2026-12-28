@@ -131,6 +131,9 @@ struct RootView: View {
             case nil: break
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            returnToStack()
+        }
         .onChange(of: store.sourcesHidden) {
             if store.sourcesHidden { session.expanded = nil }
         }
@@ -320,14 +323,9 @@ struct RootView: View {
             guard opening == nil, !NSApp.isHidden else { return }
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == binding.processID
             if front || stacked {
-                let panel = stacked ? SourceStack(store: store, map: map, sources: ordered,
-                    current: result == .inFront ? source.id : nil,
-                    unconfirmed: result == .unconfirmed, includesNewWindows: group == nil,
-                    open: openWindow, openTab: openTab, back: {
-                        opening = nil
-                        stacked = false
-                        session.show()
-                    }) : nil
+                if session.stackOn { stacked = true }
+                let panel = stacked ? stackPanel(current: result == .inFront ? source.id : nil,
+                                                 unconfirmed: result == .unconfirmed) : nil
                 session.offerReturn(on: screen, stack: panel)
             }
             switch result {
@@ -344,6 +342,45 @@ struct RootView: View {
                     session.issue = "To open a particular window in " + source.appName + ", allow Accessibility in Permissions."
                 }
             }
+        }
+    }
+
+    private func stackPanel(current: SourceID?, unconfirmed: Bool = false) -> SourceStack {
+        SourceStack(store: store, map: map, sources: ordered, current: current,
+                    unconfirmed: unconfirmed, includesNewWindows: group == nil,
+                    open: openWindow, openTab: openTab, back: {
+                        opening = nil
+                        stacked = false
+                        session.show()
+                    })
+    }
+
+    /// Leaves the grid for another app: the Stack if it is on, otherwise the button back.
+    private func stepBack(on screen: NSScreen?) {
+        guard session.stackOn, !live.isEmpty else { session.offerReturn(on: screen); return }
+        stacked = true
+        let system = LiveSiloSystem()
+        session.offerReturn(on: screen, stack: stackPanel(
+            current: sourceOnStage(SiloStep.top(system.rows(), frontPID: system.frontPID))))
+    }
+
+    /// Going to another app from the grid brings back a Stack that was on. System prompts
+    /// also take focus for a moment, so look again before deciding.
+    private func returnToStack() {
+        guard session.stackOn else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            let front = NSWorkspace.shared.frontmostApplication
+            guard StackReturn.applies(
+                on: session.stackOn, onGrid: session.presenting && session.stackView == nil && !session.silo.active,
+                busy: picking || opening != nil || session.arranged || session.awaitingPickerFocus
+                    || session.screenAway || NSApp.isHidden || map.capture.isStopped,
+                skybridgeInFront: NSApp.isActive,
+                ordinaryAppInFront: front?.activationPolicy == .regular
+                    && front?.processIdentifier != ProcessInfo.processInfo.processIdentifier) else { return }
+            let screen = session.window?.screen
+            session.leave()
+            stepBack(on: screen)
         }
     }
 
@@ -388,7 +425,7 @@ struct RootView: View {
             session.leave()
             NSApp.yieldActivation(to: app)
             app.activate()
-            session.offerReturn(on: screen)
+            stepBack(on: screen)
         } else {
             Attention.shared.acknowledge(key: signal.key)
         }
@@ -406,7 +443,7 @@ struct RootView: View {
         }
         if !inStack {
             session.leave()
-            session.offerReturn(on: screen)
+            stepBack(on: screen)
         }
         BrowserTabs.shared.refresh(apps: apps)
     }
@@ -613,10 +650,15 @@ struct RootView: View {
                     Button {
                         if let first = ordered.first {
                             stacked = true
+                            session.stackOn = true
                             openWindow(first)
                         }
                     } label: { Label("Stack", systemImage: "square.stack.3d.up") }
                     .help("Open the first real window and keep this group in a floating stack")
+                    if session.stackOn {
+                        Button("Turn off Stack") { session.stackOn = false }
+                            .help("Stack is on: it comes back when you go to another app")
+                    }
                 }
                 Button { focus.toggle() } label: {
                     Label(focus ? "Equal grid" : "Focus left", systemImage: focus ? "square.grid.2x2" : "rectangle.split.2x1")
@@ -635,7 +677,7 @@ struct RootView: View {
                     }
                 }
                 if !browsing { Button("All windows") { shelf = true } }
-                Button("Stop capture") { auto.stop(); store.stopDesktopPreviews(); group = nil; session.expanded = nil }
+                Button("Stop capture") { session.stackOn = false; auto.stop(); store.stopDesktopPreviews(); group = nil; session.expanded = nil }
             } else if auto.paused && access.screenRecording {
                 Button("Start live previews") {
                     auto.start()
@@ -664,6 +706,14 @@ struct RootView: View {
     }
 }
 
+
+/// When a Stack that was on comes back: once the person has gone from the grid to another
+/// ordinary app. Inside Skybridge, grid or window, it stays away.
+enum StackReturn {
+    static func applies(on: Bool, onGrid: Bool, busy: Bool, skybridgeInFront: Bool, ordinaryAppInFront: Bool) -> Bool {
+        on && onGrid && !busy && !skybridgeInFront && ordinaryAppInFront
+    }
+}
 
 /// What came of asking for one window. A window that closed is not a failed check: there
 /// is nothing left to verify, so it must not be reported as one.

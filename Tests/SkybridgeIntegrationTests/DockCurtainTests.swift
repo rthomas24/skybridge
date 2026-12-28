@@ -14,17 +14,22 @@ import Testing
         #expect(area(CGRect(x: 0, y: 0, width: 1920, height: 1050)) == nil)
     }
 
-    @Test func onlyTheScreenEdgeAsksForTheDockAndLeavingHidesIt() {
-        let left = CGRect(x: 0, y: 0, width: 80, height: 1050), right = CGRect(x: 1840, y: 0, width: 80, height: 1050)
-        let bottom = CGRect(x: 0, y: 0, width: 1920, height: 70)
-        func shows(_ now: Bool, _ x: CGFloat, _ y: CGFloat, _ area: CGRect) -> Bool {
-            DockCurtainRule.shows(now, pointer: CGPoint(x: x, y: y), area: area, display: display)
+    /// Seen with the real Dock: over the strip but short of the edge, an icon's name showed
+    /// by itself. The Dock and its labels must come and go together.
+    @Test func reachingTheStripShowsTheDockAndLeavingHidesIt() {
+        for (area, inside, near, away) in [
+            (CGRect(x: 0, y: 0, width: 1920, height: 70), CGPoint(x: 900, y: 40), CGPoint(x: 900, y: 80), CGPoint(x: 900, y: 120)),
+            (CGRect(x: 0, y: 0, width: 80, height: 1050), CGPoint(x: 40, y: 500), CGPoint(x: 95, y: 500), CGPoint(x: 130, y: 500)),
+            (CGRect(x: 1840, y: 0, width: 80, height: 1050), CGPoint(x: 1880, y: 500), CGPoint(x: 1825, y: 500), CGPoint(x: 1790, y: 500)),
+        ] {
+            func shows(_ now: Bool, _ point: CGPoint) -> Bool { DockCurtainRule.shows(now, pointer: point, area: area) }
+            #expect(shows(false, inside) && shows(true, inside))
+            #expect(!shows(false, near) && shows(true, near))
+            #expect(!shows(false, away) && !shows(true, away))
         }
-        #expect(!shows(false, 900, 40, bottom) && shows(false, 900, 1, bottom))
-        #expect(shows(true, 900, 80, bottom) && !shows(true, 900, 120, bottom))
-        #expect(!shows(false, 40, 500, left) && shows(false, 0, 500, left))
-        #expect(!shows(false, 1880, 500, right) && shows(false, 1919, 500, right))
-        // The edge of another display below or beside this one is not this Dock.
-        #expect(!shows(false, 900, -200, bottom))
+        let bottom = CGRect(x: 0, y: 0, width: 1920, height: 70)
+        #expect(DockCurtainRule.shows(false, pointer: CGPoint(x: 900, y: 0), area: bottom))
+        // Another display below this one is not this Dock.
+        #expect(!DockCurtainRule.shows(false, pointer: CGPoint(x: 900, y: -200), area: bottom))
     }
 }

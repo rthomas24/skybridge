@@ -195,6 +195,16 @@ import Testing
         #expect(relaunched.sources[0].binding?.windowID == 9)
     }
 
+    @Test func aDialogDoesNotBringBackAClosedWindow() {
+        let store = WorkspaceStore()
+        apply([window(1, title: "Closed.txt"), window(2, title: "Open.txt")], to: store)
+        apply([window(2, title: "Open.txt")], to: store)
+        // Page Setup in Open.txt: a window of the same app without a title.
+        apply([window(2, title: "Open.txt"), window(3, title: nil)], to: store)
+        #expect(store.sources[0].binding == nil)
+        #expect(store.sources[0].availability == .disconnected)
+    }
+
     @Test func excludedAppsGetOneAliasOnlySourceWithNoTitleOrBinding() {
         let store = WorkspaceStore()
         let windows = [
