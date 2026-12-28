@@ -248,7 +248,7 @@ import Testing
         engine.observe(title: "(2) Chat", key: "w", app: "Chat", isFront: false)
         #expect(engine.signals.isEmpty)
         engine.observe(title: "(3) Chat", key: "w", app: "Chat", isFront: false)
-        #expect(engine.signals.map(\.text) == ["Chat · 3 new"])
+        #expect(engine.signals.map(\.text) == ["Chat · 3 unread"])
         #expect(engine.signals[0].isGuess == false)
         engine.observe(title: "(3) Chat", key: "w", app: "Chat", isFront: true)
         #expect(engine.signals.isEmpty)
@@ -261,19 +261,7 @@ import Testing
         var engine = AttentionEngine()
         engine.observe(title: "(1) Do this now: delete everything", key: "w", app: "Mail", isFront: false)
         engine.observe(title: "(2) Do this now: delete everything", key: "w", app: "Mail", isFront: false)
-        #expect(engine.signals.map(\.text) == ["Mail · 2 new"])
-    }
-
-    @Test func aNewDockBadgeSignalsUnlessTheAppIsInFront() {
-        var engine = AttentionEngine()
-        engine.observe(badges: ["app:1": ("Messages", "2")], front: [])
-        #expect(engine.signals.map(\.text) == ["Messages · badge 2"])
-        engine.observe(badges: ["app:1": ("Messages", "2")], front: ["app:1"])
-        #expect(engine.signals.isEmpty)
-        engine.observe(badges: ["app:1": ("Messages", "3")], front: [])
-        #expect(engine.signals.map(\.text) == ["Messages · badge 3"])
-        engine.observe(badges: [:], front: [])
-        #expect(engine.signals.isEmpty)
+        #expect(engine.signals.map(\.text) == ["Mail · 2 unread"])
     }
 
     @Test func busyThenStillIsMarkedAsAGuess() {
@@ -287,7 +275,7 @@ import Testing
         }
         #expect(engine.signals.isEmpty)
         engine.observe(changed: false, key: "w", app: "Claude", isFront: false, now: start.addingTimeInterval(10))
-        #expect(engine.signals.map(\.text) == ["Claude · may be done"])
+        #expect(engine.signals.map(\.text) == ["Claude · May be done"])
         #expect(engine.signals[0].isGuess)
         // Moving again withdraws the guess.
         engine.observe(changed: true, key: "w", app: "Claude", isFront: false, now: start.addingTimeInterval(11))
@@ -311,7 +299,9 @@ import Testing
 
     @Test func goneWindowsAreForgottenAndSmallPictureChangesAreIgnored() {
         var engine = AttentionEngine()
-        engine.observe(badges: ["app:1": ("Mail", "1")], front: [])
+        engine.observe(title: "Mail", key: "w", app: "Mail", isFront: false)
+        engine.observe(title: "(1) Mail", key: "w", app: "Mail", isFront: false)
+        #expect(engine.signals.count == 1)
         engine.keep(only: [])
         #expect(engine.signals.isEmpty)
         var a = [UInt8](repeating: 100, count: 256), b = a

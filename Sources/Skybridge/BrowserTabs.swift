@@ -206,8 +206,8 @@ struct BrowserTabStrip: View {
             .frame(maxWidth: compact ? .infinity : 220, alignment: .leading)
             .background(.white.opacity(tab.isSelected ? 0.2 : 0.09), in: RoundedRectangle(cornerRadius: 9))
             .overlay {
-                if Attention.shared.signal(for: tab) != nil {
-                    RoundedRectangle(cornerRadius: 9).strokeBorder(AttentionBar.tint, lineWidth: 2)
+                if let signal = Attention.shared.signal(for: tab) {
+                    AttentionRing(signal: signal, cornerRadius: 9, lineWidth: 2)
                 }
             }
             .contentShape(Rectangle())
