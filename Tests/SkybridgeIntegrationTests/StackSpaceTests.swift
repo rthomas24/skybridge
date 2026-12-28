@@ -21,6 +21,7 @@ private final class FakeNeighbors: StackSpaceSystem {
             rect = CGRect(x: frame.minX, y: frame.minY, width: max(minimumWidth, frame.width), height: frame.height)
         }
         func raise() {}
+        func lift() {}
     }
     var isTrusted = true
     var pointerIsDown = false

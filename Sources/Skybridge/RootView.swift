@@ -44,6 +44,8 @@ struct RootView: View {
     @State private var recalling: UUID?
     @State private var editor: WorkspaceEdit?
     @State private var reopening: Reopening?
+    /// A browser is moving a tab in or out of the split.
+    @State private var movingTab = false
     private var live: [Source] {
         guard let group else { return shared }
         return shared.filter { group.contains($0.id) }
@@ -125,7 +127,7 @@ struct RootView: View {
             access = DesktopAccess.check()
             session.finishPickerActivation()
             // Coming back to Skybridge itself, for example by opening the app again, shows the grid.
-            if session.silo.active && session.silo.settled { session.show() }
+            if session.silo.active && session.silo.settled { leaveStage() }
             if session.presenting { stacked = false }
             Task { await autoPreview() }
         }
@@ -414,15 +416,139 @@ struct RootView: View {
         let sources = ordered.contains { $0.id == source.id } ? ordered : ordered + [source]
         let everything = group == nil
         try session.work(on: source, members: {
-            sources.compactMap { store.source($0.id) }.filter { $0.binding != nil && !store.privacy.isExcluded($0) }
+            (sources + guests(besides: sources)).compactMap { store.source($0.id) }.filter { $0.binding != nil && !store.privacy.isExcluded($0) }
                 + (everything ? shared.filter { new in !sources.contains { $0.id == new.id } } : [])
         }) {
             // Read afresh: moving a window to this display changes its binding.
-            SourceStack(store: store, map: map, sources: sources.compactMap { store.source($0.id) },
+            SourceStack(store: store, map: map, sources: (sources + guests(besides: sources)).compactMap { store.source($0.id) },
                         current: sourceOnStage(silo.current), includesNewWindows: everything,
-                        order: { session.order }, reorder: reorder,
-                        open: openWindow, openTab: openTab, back: { session.show() })
+                        order: { session.order }, reorder: reorder, split: splitControls,
+                        open: openWindow, openTab: openTab, back: leaveStage)
         }
+    }
+
+    /// A tab that was dragged into the split has a new window, which a saved group lacks.
+    private func guests(besides sources: [Source]) -> [Source] {
+        session.silo.split.windows.compactMap { sourceOnStage($0) }.compactMap { store.source($0) }
+            .filter { guest in !sources.contains { $0.id == guest.id } }
+    }
+
+    /// Back to the grid, once the tabs in the split are back in their windows.
+    private func leaveStage() {
+        let loans = TabLoans.shared.windows
+        guard session.silo.active, !loans.isEmpty else { session.show(); return }
+        guard !movingTab else { return }
+        movingTab = true
+        session.silo.pause()
+        Task {
+            for window in loans { await TabLoans.shared.giveBack(window) }
+            movingTab = false
+            session.show()
+            BrowserTabs.shared.refresh(apps: apps)
+        }
+    }
+
+    /// Tabs whose windows have left the split go back to where they were.
+    private func returnTabs() {
+        let silo = session.silo
+        let left = TabLoans.shared.windows.filter { !silo.split.contains($0) }
+        guard !left.isEmpty, !movingTab else { return }
+        movingTab = true
+        silo.pause()
+        Task {
+            var stayed = false
+            for window in left where !(await TabLoans.shared.giveBack(window)) { stayed = true }
+            movingTab = false
+            silo.resume()
+            if stayed { silo.say("That tab could not go back to its old window, so it keeps its own.") }
+            BrowserTabs.shared.refresh(apps: apps)
+        }
+    }
+
+    /// Gives a tab its own window and lets go of that at `point` on the stage.
+    private func split(with tab: BrowserTab, at point: CGPoint) {
+        guard !movingTab else { return }
+        movingTab = true
+        opening = nil
+        Attention.shared.acknowledge(tab)
+        let silo = session.silo
+        silo.pause()
+        Task {
+            var problem: String?
+            do {
+                let window = try await TabLoans.shared.lend(tab)
+                var source: Source?
+                for _ in 0..<20 where source == nil {
+                    await map.refresh()
+                    source = sourceOnStage(window).flatMap { store.source($0) }
+                    if source == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                }
+                silo.unpause()
+                if silo.active, let source, let drop = silo.drop(of: window, at: point) { silo.split(with: source, drop) }
+                else if source == nil { problem = "\(tab.appName) moved the tab, but its window could not be found." }
+            } catch { problem = error.localizedDescription }
+            movingTab = false
+            BrowserTabs.shared.refresh(apps: apps)
+            guard silo.active else { return }
+            silo.resume()
+            if let problem { silo.say(problem) }
+            // Also a window that this one replaced, or this one if it was left out.
+            returnTabs()
+        }
+    }
+
+    /// Dragging a card from the switcher onto the window beside it, and keeping the result.
+    private var splitControls: SplitControls {
+        let silo = session.silo
+        let library = WorkflowLibrary.shared
+        let windows = silo.split.windows
+        return SplitControls(
+            members: Set(windows.compactMap { sourceOnStage($0) }), showing: silo.showsSplit,
+            saved: library.holding(windows)?.name, notice: silo.notice, canAdd: silo.canAdd,
+            carry: { source in
+                guard let window = source.binding?.window else { return false }
+                let hidden = store.sourcesHidden || map.capture.isStopped || !store.privacy.mayShowPixels(of: source)
+                return silo.carry(window, title: label(source), icon: AppIcons.shared.icon(for: source, policy: store.privacy),
+                                  picture: hidden ? nil : map.thumbnail(for: source)?.image, pointer: NSEvent.mouseLocation,
+                                  name: { sourceOnStage($0).flatMap { store.source($0) }?.appName ?? "a window" })
+            },
+            drop: { source in
+                guard let drop = silo.drag?.drop else { return }
+                Attention.shared.acknowledge(source)
+                opening = nil
+                // After the drag has been cleared away: moving windows can take a moment.
+                Task { silo.split(with: source, drop); returnTabs() }
+            },
+            cancel: silo.cancelDrag,
+            carryTab: { tab in
+                // Its window is not known before it has one.
+                silo.carry(WindowBinding(processID: tab.processID, windowID: 0), title: String(tab.title.prefix(80)),
+                           icon: TabIcons.shared.icon(for: tab) ?? AppIcons.shared.icon(processID: tab.processID, name: tab.appName),
+                           picture: nil, pointer: NSEvent.mouseLocation,
+                           name: { sourceOnStage($0).flatMap { store.source($0) }?.appName ?? "a window" })
+            },
+            dropTab: { tab in
+                guard let drag = silo.drag, drag.drop != nil else { return }
+                split(with: tab, at: drag.pointer)
+            },
+            addTab: { tab in
+                guard let point = silo.nextPlace(for: WindowBinding(processID: tab.processID, windowID: 0)) else { return }
+                split(with: tab, at: point)
+            },
+            add: { source in Attention.shared.acknowledge(source); opening = nil; silo.add(source) },
+            takeOut: { source in
+                if let window = source.binding?.window { silo.takeOut(window); returnTabs() }
+            },
+            save: {
+                let sources = silo.split.windows.compactMap { sourceOnStage($0) }.compactMap { store.source($0) }
+                guard sources.count == silo.split.count,
+                      library.save(library.suggestedName, windows: sources, in: store) != nil else {
+                    silo.say("The workspace was not saved because a window changed. Try again.")
+                    return
+                }
+                // A saved tab keeps its window, or the workspace could not find it again.
+                silo.split.windows.forEach(TabLoans.shared.keep)
+            })
     }
 
     /// The switcher marks this window. With an empty stage it marks nothing.

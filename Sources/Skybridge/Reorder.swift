@@ -89,6 +89,17 @@ extension EnvironmentValues {
     }
 }
 
+/// For a list whose items can also be dragged out of it, to somewhere else.
+@MainActor
+struct ReorderExit<ID> {
+    /// Called for every move. True while the pointer is out there, and then the list keeps
+    /// its order and only the receiver shows the item moving.
+    let carry: (ID) -> Bool
+    let drop: (ID) -> Void
+    /// After every drag, also one that was called off or ended in the list.
+    let ended: () -> Void
+}
+
 /// Items in fixed places, in one column or in rows, that the person can hold and drag into
 /// another order. The others move out of the way during the drag. When the item is let go
 /// it settles into the place left for it, and `moved` gets the new order.
@@ -105,6 +116,7 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
     let moved: ([Item.ID]) -> Void
     /// After every drag, also one that changed nothing.
     let ended: @MainActor () -> Void
+    let exit: ReorderExit<Item.ID>?
     let cell: (Item, ReorderClicks) -> Cell
 
     private struct Step: Equatable {
@@ -121,13 +133,16 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
     @State private var held: Step?
     /// The item dragged last stays above the others while it settles.
     @State private var top: Item.ID?
+    /// The item that is out of the list for now.
+    @State private var away: Item.ID?
     @State private var clicks = ReorderClicks()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(items: [Item], frames: [CGRect], size: CGSize, scrolls: Bool, indicators: Bool = true,
          stepNames: (back: String, forward: String) = ("Move up", "Move down"),
          moved: @escaping ([Item.ID]) -> Void,
-         ended: @escaping @MainActor () -> Void = { DesktopSession.shared.returnFocus() }, @ViewBuilder cell: @escaping (Item, ReorderClicks) -> Cell) {
+         ended: @escaping @MainActor () -> Void = { DesktopSession.shared.returnFocus() },
+         exit: ReorderExit<Item.ID>? = nil, @ViewBuilder cell: @escaping (Item, ReorderClicks) -> Cell) {
         self.items = items
         self.frames = frames
         self.size = size
@@ -136,6 +151,7 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
         self.stepNames = stepNames
         self.moved = moved
         self.ended = ended
+        self.exit = exit
         self.cell = cell
     }
 
@@ -167,7 +183,7 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
             if scrolls { anchors }
             ForEach(Array(items.prefix(frames.count).enumerated()), id: \.element.id) { index, item in
                 ReorderCell(content: cell(item, clicks), box: frames[min(places[item.id] ?? index, frames.count - 1)],
-                            step: held, space: Self.space,
+                            step: held, isAway: away == item.id, space: Self.space,
                             follow: { follow(item.id, $0, $1, $2) }, drop: { drop(item.id) }, finish: { finish(item.id) })
                     .accessibilityAction(named: Text(stepNames.back)) { step(item.id, by: -1) }
                     .accessibilityAction(named: Text(stepNames.forward)) { step(item.id, by: 1) }
@@ -195,6 +211,15 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
 
     private func follow(_ id: Item.ID, _ box: CGRect, _ start: CGPoint, _ pointer: CGPoint) {
         clicks.began()
+        if let exit, let home = ids.firstIndex(of: id) {
+            let out = exit.carry(id)
+            if (away == id) != out { away = out ? id : nil }
+            if out {
+                let next = Step(id: id, place: home)
+                if held != next { held = next }
+                return
+            }
+        }
         let middle = Reorder.middle(of: box, takenAt: start, pointer: pointer, in: frames)
         let current = held?.id == id ? held?.place : ids.firstIndex(of: id)
         guard let place = Reorder.place(at: middle, in: frames, current: current) else { return }
@@ -205,7 +230,8 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
 
     /// The item goes where the others have made room for it.
     private func drop(_ id: Item.ID) {
-        if let held, held.id == id { put(id, at: held.place) }
+        if away == id { exit?.drop(id) }
+        else if let held, held.id == id { put(id, at: held.place) }
         finish(id)
     }
 
@@ -213,6 +239,8 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
     private func finish(_ id: Item.ID) {
         guard held?.id == id else { return }
         held = nil
+        away = nil
+        exit?.ended()
         clicks.finished()
         ended()
     }
@@ -234,6 +262,8 @@ private struct ReorderCell<Content: View, Step: Equatable>: View {
     /// Its place. During its own drag this is the place it would get.
     let box: CGRect
     let step: Step?
+    /// Out of the list: it waits faintly at its place.
+    let isAway: Bool
     let space: String
     let follow: (CGRect, CGPoint, CGPoint) -> Void
     let drop: () -> Void
@@ -255,11 +285,12 @@ private struct ReorderCell<Content: View, Step: Equatable>: View {
     @State private var grab = Grab()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(content: Content, box: CGRect, step: Step?, space: String, follow: @escaping (CGRect, CGPoint, CGPoint) -> Void,
+    init(content: Content, box: CGRect, step: Step?, isAway: Bool, space: String, follow: @escaping (CGRect, CGPoint, CGPoint) -> Void,
          drop: @escaping () -> Void, finish: @escaping () -> Void) {
         self.content = content
         self.box = box
         self.step = step
+        self.isAway = isAway
         self.space = space
         self.follow = follow
         self.drop = drop
@@ -269,20 +300,21 @@ private struct ReorderCell<Content: View, Step: Equatable>: View {
     private static var settle: Animation { .spring(duration: 0.3, bounce: 0.12) }
 
     var body: some View {
-        let held = hold != nil
-        let frame = hold.map { $0.box.offsetBy(dx: $0.offset.width, dy: $0.offset.height) } ?? box
+        let held = hold != nil && !isAway
+        let frame = (isAway ? nil : hold).map { $0.box.offsetBy(dx: $0.offset.width, dy: $0.offset.height) } ?? box
         content
             .environment(\.reorderHeld, held)
             .frame(width: max(1, frame.width), height: max(1, frame.height))
             .scaleEffect(held && !reduceMotion ? 1.03 : 1)
             .shadow(color: .black.opacity(held ? 0.5 : 0), radius: held ? 18 : 0, y: held ? 10 : 0)
+            .opacity(isAway ? 0.35 : 1)
             .animation(reduceMotion ? nil : Self.settle, value: held)
             .highPriorityGesture(drag)
             .offset(x: frame.minX, y: frame.minY)
             // The held item follows the pointer directly. The others glide, and so does the
             // held one once it is let go.
             .animation(held || reduceMotion ? nil : Self.settle, value: Phase(step: step, held: held))
-            .onChange(of: held) { _, held in if !held { grab.box = nil; finish() } }
+            .onChange(of: hold != nil) { _, held in if !held { grab.box = nil; finish() } }
     }
 
     private var drag: some Gesture {

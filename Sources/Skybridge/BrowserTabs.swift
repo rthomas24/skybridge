@@ -36,6 +36,12 @@ enum TabStrip {
     static let maxDepth = 9
     static let maxNodes = 400
 
+    /// The page's title. Chrome adds how much memory the page uses, which changes all the time.
+    static func plain(_ title: String?) -> String {
+        (title ?? "").replacingOccurrences(of: #" - (High memory|Memory) usage - [\d.,]+ [KMG]B$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// The tabs of one window, in strip order, or none if it has no tab strip. Page
     /// content is never entered: the search stops at the web area.
     static func tabs(in window: TabStripNode) -> [(title: String, selected: Bool, frame: CGRect?)] {
@@ -53,7 +59,7 @@ enum TabStrip {
             return nil
         }
         return (search(window, 0) ?? []).map { tab in
-            let title = tab.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let title = plain(tab.title)
             return (title.isEmpty ? "Untitled tab" : title, tab.selected, tab.frame)
         }
     }
@@ -156,15 +162,9 @@ final class BrowserTabs {
     /// Selects the tab and brings its window forward. The tab is looked up again and must
     /// still carry the same title, so a strip that changed never opens the wrong page.
     func activate(_ tab: BrowserTab) -> Bool {
-        guard AXIsProcessTrusted() else { return false }
-        let windows = Self.windows(of: tab.processID)
-        let strips = windows.map { Self.tabElements(in: $0) ?? [] }
-        let titles = strips.map { strip in
-            strip.map { (Self.string($0, kAXTitleAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-        }
-        guard let place = Self.locate(tab, in: titles) else { return false }
-        let window = windows[place.window]
-        guard AXUIElementPerformAction(strips[place.window][place.index], kAXPressAction as CFString) == .success
+        guard AXIsProcessTrusted(), let found = Self.find(tab) else { return false }
+        let window = found.window
+        guard AXUIElementPerformAction(found.strip[found.index], kAXPressAction as CFString) == .success
         else { return false }
         if (Self.copy(window, kAXMinimizedAttribute) as? NSNumber)?.boolValue == true {
             AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
@@ -176,6 +176,28 @@ final class BrowserTabs {
     }
 
     // MARK: Live tree
+
+    /// The tab as it is now, with its window and the other tabs there.
+    static func find(_ tab: BrowserTab) -> (window: AXUIElement, strip: [AXUIElement], index: Int)? {
+        let windows = windows(of: tab.processID)
+        let strips = windows.map { tabElements(in: $0) ?? [] }
+        let titles = strips.map { strip in strip.map { TabStrip.plain(string($0, kAXTitleAttribute)) } }
+        return locate(tab, in: titles).map { (windows[$0.window], strips[$0.window], $0.index) }
+    }
+
+    /// Nil once the window has closed.
+    static func strip(of window: AXUIElement) -> [AXUIElement]? { tabElements(in: window) }
+
+    static func isSelected(_ tab: AXUIElement) -> Bool { (copy(tab, kAXValueAttribute) as? NSNumber)?.boolValue == true }
+
+    /// The window at this place that holds a single tab.
+    static func newWindow(of processID: Int32, besides old: AXUIElement, frame wanted: CGRect?) -> AXUIElement? {
+        guard let wanted else { return nil }
+        let hits = windows(of: processID).filter { window in
+            !CFEqual(window, old) && frame(window).map { TileGrid.matches($0, wanted) } == true && tabElements(in: window)?.count == 1
+        }
+        return hits.count == 1 ? hits[0] : nil
+    }
 
     private nonisolated static func windows(of pid: Int32) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
@@ -222,7 +244,7 @@ final class BrowserTabs {
         return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
     }
 
-    private nonisolated static func frame(_ element: AXUIElement) -> CGRect? {
+    nonisolated static func frame(_ element: AXUIElement) -> CGRect? {
         var rect = CGRect.zero
         guard let value = copy(element, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID(),
               AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cgRect, &rect) else { return nil }
@@ -240,6 +262,8 @@ struct BrowserTabStrip: View {
     let compact: Bool
     let open: (BrowserTab) -> Void
     let allowAccess: () -> Void
+    /// Only in the switcher beside the stage, where tabs can be dragged onto it.
+    var split: SplitControls?
     private let model = BrowserTabs.shared
 
     var body: some View {
@@ -253,8 +277,11 @@ struct BrowserTabStrip: View {
             if compact {
                 GeometryReader { proxy in
                     ReorderList(items: model.rows, frames: Self.frames(count: model.rows.count, width: proxy.size.width),
-                                size: proxy.size, scrolls: true, indicators: false, moved: model.reorder) { row, clicks in
+                                size: proxy.size, scrolls: true, indicators: false, moved: model.reorder, exit: exit) { row, clicks in
                         chip(row.tab) { clicks.click { open(row.tab) } }
+                            .contextMenu {
+                                if let split, split.canAdd { Button("Add to split") { split.addTab(row.tab) } }
+                            }
                     }
                 }
             } else {
@@ -267,6 +294,13 @@ struct BrowserTabStrip: View {
                 }
                 .frame(maxHeight: 34)
             }
+        }
+    }
+
+    private var exit: ReorderExit<Int>? {
+        split.map { split in
+            @MainActor func tab(_ id: Int) -> BrowserTab? { model.rows.first { $0.id == id }?.tab }
+            return ReorderExit(carry: { tab($0).map(split.carryTab) ?? false }, drop: { tab($0).map(split.dropTab) }, ended: split.cancel)
         }
     }
 

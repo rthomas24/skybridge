@@ -16,6 +16,8 @@ struct SourceStack: View {
     /// The person's order, read afresh each time, and where a new one goes after a drag.
     var order: () -> [String] = { [] }
     var reorder: ([String]) -> Void = { _ in }
+    /// Only in the switcher beside the stage, where cards can be dragged onto it.
+    var split: SplitControls?
     let open: (Source) -> Void
     var openTab: (BrowserTab) -> Void = { _ in }
     let back: () -> Void
@@ -70,18 +72,19 @@ struct SourceStack: View {
                     .font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).frame(height: Self.header).contentShape(Rectangle())
             }
+            if let split { SplitRow(controls: split) }
             if items.isEmpty {
                 Text("No open windows").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else { GeometryReader { proxy in
                 let layout = Self.cells(count: items.count, in: proxy.size)
                 ReorderList(items: items, frames: layout.frames, size: proxy.size, scrolls: layout.scrolls,
-                            moved: { reorder($0.map(\.description)) }, cell: cell)
+                            moved: { reorder($0.map(\.description)) }, exit: exit, cell: cell)
             }
             .padding(.horizontal, 8).padding(.bottom, 8) }
             if !BrowserTabs.shared.tabs.isEmpty {
                 // Browser tabs share the Stack: a list under the previews, one click each.
-                BrowserTabStrip(compact: true, open: openTab, allowAccess: {})
+                BrowserTabStrip(compact: true, open: openTab, allowAccess: {}, split: split)
                     .frame(maxHeight: Self.tabListHeight(count: BrowserTabs.shared.tabs.count))
                     .padding(.horizontal, 8).padding(.bottom, 8)
             }
@@ -93,6 +96,13 @@ struct SourceStack: View {
         .preferredColorScheme(.dark)
     }
 
+    private var exit: ReorderExit<SourceID>? {
+        split.map { split in
+            ReorderExit(carry: { id in store.source(id).flatMap(connected).map(split.carry) ?? false },
+                        drop: { id in store.source(id).flatMap(connected).map(split.drop) }, ended: split.cancel)
+        }
+    }
+
     private func connected(_ original: Source) -> Source? {
         guard let source = store.source(original.id), source.binding != nil,
               source.binding == original.binding, !store.privacy.isExcluded(source) else { return nil }
@@ -100,7 +110,32 @@ struct SourceStack: View {
     }
 
     @ViewBuilder private func cell(_ original: Source, clicks: ReorderClicks) -> some View {
-        if let source = connected(original) { live(source, clicks) }
+        if let source = connected(original) {
+            if let split { splitting(source, split, clicks) } else { live(source, clicks) }
+        }
+    }
+
+    /// The card with its way out of the split, and the same steps without a drag.
+    private func splitting(_ source: Source, _ split: SplitControls, _ clicks: ReorderClicks) -> some View {
+        let inside = split.members.contains(source.id)
+        let offersAdding = split.canAdd && !(inside && split.showing) && current != source.id
+        return live(source, clicks)
+            .overlay(alignment: .topLeading) {
+                if inside {
+                    Button { clicks.click { split.takeOut(source) } } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                            .frame(width: 20, height: 20).background(.black.opacity(0.7), in: Circle())
+                            .overlay(Circle().strokeBorder(.white.opacity(0.3)))
+                            .padding(5).contentShape(Rectangle())
+                    }
+                    .help("Take out of the split")
+                    .accessibilityLabel("Take " + source.appName + " out of the split")
+                }
+            }
+            .contextMenu {
+                if offersAdding { Button("Add to split") { split.add(source) } }
+                if inside { Button("Take out of the split") { split.takeOut(source) } }
+            }
     }
 
     private func live(_ source: Source, _ clicks: ReorderClicks) -> some View {
@@ -138,7 +173,9 @@ struct SourceStack: View {
                 .background(selected ? DesktopBackdrop.currentAccent.opacity(0.22) : .black.opacity(0.5))
             }
             .clipShape(edge)
-            .overlay(edge.strokeBorder(selected ? DesktopBackdrop.currentAccent : .white.opacity(0.14), lineWidth: selected ? 2 : 1))
+            .overlay(edge.strokeBorder(selected ? DesktopBackdrop.currentAccent
+                : split?.members.contains(source.id) == true ? DesktopBackdrop.currentAccent.opacity(0.5) : .white.opacity(0.14),
+                                       lineWidth: selected ? 2 : 1))
             .overlay(alignment: .topTrailing) {
                 if let signal = Attention.shared.signal(for: source) {
                     AttentionRing(signal: signal, cornerRadius: 13)

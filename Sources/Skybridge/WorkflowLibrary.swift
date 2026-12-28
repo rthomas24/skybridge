@@ -60,6 +60,15 @@ import Observation
         entries.first { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
     }
 
+    /// The workspace that was saved with exactly these windows.
+    func holding(_ windows: [WindowBinding]) -> Entry? {
+        let wanted = Set(windows.map(\.window))
+        guard !wanted.isEmpty else { return nil }
+        return entries.first { entry in
+            Set(entry.windows.map { WindowBinding(processID: $0.process, windowID: $0.window) }) == wanted
+        }
+    }
+
     /// The windows to show for a workspace: the same ones where they are still open, also
     /// minimized or on another display. An app with none of its own left, because it was
     /// closed and opened again, is shown with the windows it has now.

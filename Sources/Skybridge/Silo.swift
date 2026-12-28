@@ -10,6 +10,10 @@ import SwiftUI
 /// typing, clicking and menus go straight to the app. Skybridge only moves it onto the
 /// stage, raises it, and keeps an opaque backdrop directly beneath it so nothing else on
 /// that display shows. Every window goes back to its old place when the person returns.
+///
+/// A window dragged from the switcher onto the stage splits it, for up to four windows. The
+/// split is remembered: opening another window shows that one alone, and choosing any window
+/// of the split brings all of it back.
 
 /// One ordinary window on screen, front to back.
 struct SiloRow: Equatable {
@@ -33,6 +37,8 @@ protocol SiloHandle: AnyObject {
     func place(_ frame: CGRect)
     /// Makes this the app's front window and the app the front app.
     func raise()
+    /// Brings the window up without giving its app the keyboard.
+    func lift()
 }
 
 @MainActor
@@ -53,6 +59,8 @@ protocol SiloSurface: AnyObject {
     func open(on screen: NSScreen, visible: CGRect)
     func cover(below window: UInt32)
     func coverEverything()
+    /// Shows where a dragged window would land, over everything.
+    func showDrop(_ shows: Bool)
     func close()
 }
 
@@ -90,27 +98,49 @@ enum SiloLayout {
 /// What to do about the current window order. Pure, so every case can be tested.
 enum SiloStep: Equatable {
     case nothing
-    /// Something that was there before shows between the window and the backdrop.
+    /// Something that was there before shows between the windows and the backdrop.
     case cover
+    /// Something that was there before is in front of these windows of the split.
+    case lift([WindowBinding])
+    /// The person went to another window of the split.
+    case focus(WindowBinding)
     /// The person brought another window of the group forward themselves, for example
     /// with Command-Tab, a link or the app's Window menu.
     case follow(WindowBinding)
-    /// The window closed, was minimized or went to another Space.
+    /// These windows of the split closed, were minimized or went to another Space.
+    case lost([WindowBinding])
+    /// The same, for everything on the stage.
     case empty
 
     /// - Parameters:
+    ///   - panes: the windows on the stage, one or a split.
     ///   - known: windows that were on screen when the current one was shown. Anything the
     ///     app opens afterwards, such as a dialog or a palette, belongs on the stage.
     ///   - previousTop: the front app's front window at the last look. Following only a
     ///     change means a new window is not moved while someone is typing in it.
-    static func next(rows: [SiloRow], current: WindowBinding?, backdrop: UInt32,
+    static func next(rows: [SiloRow], panes: [WindowBinding], current: WindowBinding?, backdrop: UInt32,
                      top: WindowBinding?, previousTop: WindowBinding?,
                      members: Set<WindowBinding>, known: Set<UInt32>) -> SiloStep {
-        if let top, top != current, top != previousTop, members.contains(top) { return .follow(top) }
-        guard let current else { return .nothing }
-        guard let window = rows.firstIndex(where: { $0.binding == current }) else { return .empty }
-        guard let sheet = rows.firstIndex(where: { $0.id == backdrop }), sheet > window else { return .cover }
-        return rows[(window + 1)..<sheet].contains { known.contains($0.id) } ? .cover : .nothing
+        if let top, top != current {
+            if panes.contains(top) { return .focus(top) }
+            if top != previousTop, members.contains(top) { return .follow(top) }
+        }
+        guard !panes.isEmpty else { return .nothing }
+        let places = panes.map { pane in rows.firstIndex { $0.binding == pane } }
+        let lost = zip(panes, places).filter { $0.1 == nil }.map(\.0)
+        if lost.count == panes.count { return .empty }
+        if !lost.isEmpty { return .lost(lost) }
+        guard let first = places.compactMap({ $0 }).min(), let last = places.compactMap({ $0 }).max() else { return .empty }
+        let covered = covered(panes, in: Array(rows[first...]), backdrop: backdrop, known: known)
+        if !covered.isEmpty { return .lift(covered) }
+        guard let sheet = rows.firstIndex(where: { $0.id == backdrop }), sheet > last else { return .cover }
+        return rows[(last + 1)..<sheet].contains { known.contains($0.id) } ? .cover : .nothing
+    }
+
+    /// The windows of a split that are beneath the backdrop or a window from before.
+    static func covered(_ panes: [WindowBinding], in rows: [SiloRow], backdrop: UInt32, known: Set<UInt32>) -> [WindowBinding] {
+        guard let stranger = rows.firstIndex(where: { $0.id == backdrop || known.contains($0.id) }) else { return [] }
+        return rows[stranger...].map(\.binding).filter(panes.contains)
     }
 
     /// The front window of the front app.
@@ -124,11 +154,26 @@ final class Silo {
     private struct Staged {
         let handle: any SiloHandle
         let original: CGRect
+        /// The place it was last given: the stage, or its part of a split. From then on the
+        /// window is the person's to move, until it gets another place.
+        var cell: CGRect?
+        /// The smallest and largest size it was seen to keep to.
+        var least = CGSize.zero
+        var most = CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
     }
 
     private(set) var active = false
-    /// The window on the stage. Nil while the stage is empty.
+    /// The window the person works in. Nil while the stage is empty.
     private(set) var current: WindowBinding?
+    /// Two to four windows side by side, or none. It waits while another window is alone.
+    private(set) var split = SplitLayout()
+    var showsSplit: Bool { split.contains(current) }
+    /// What is on the stage now.
+    private var layout: SplitLayout { showsSplit ? split : current.map(SplitLayout.init) ?? SplitLayout() }
+    /// The card being dragged onto the stage.
+    private(set) var drag: SiloDrag?
+    /// Something to know about the split, for the switcher.
+    private(set) var notice: String?
     /// Looks left to wait for the chosen window to come to the front. The window list trails
     /// a switch by a moment, and that must not read as the person going back.
     private var arriving = 0
@@ -150,6 +195,16 @@ final class Silo {
     /// closes macOS can return the window to where it was before, a moment later.
     @ObservationIgnored private var seen: Set<UInt32> = []
     @ObservationIgnored private var placing = 0
+    /// Tries left to bring the split above other windows, and the order they were spent on.
+    @ObservationIgnored private var lifts = 0
+    @ObservationIgnored private var paused = false
+    /// The windows on the stage when it was last put in order.
+    @ObservationIgnored private var shown: [WindowBinding] = []
+    @ObservationIgnored private var lifted: [UInt32] = []
+    /// Looks in a row in which a window of the split was missing from the list.
+    @ObservationIgnored private var missing = 0
+    private static let missingLooks = 3
+    @ObservationIgnored private var primaryHeight: CGFloat = 0
     private static let placingLooks = 10
     @ObservationIgnored private var watcher: Task<Void, Never>?
     @ObservationIgnored private var observer: NSObjectProtocol?
@@ -164,6 +219,7 @@ final class Silo {
                members: @escaping () -> [Source]) throws {
         let handle = try PerfBench.time("silo.resolve") { try self.handle(for: source) }
         let primary = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        primaryHeight = primary
         begin(stage: SiloLayout.stage(in: visible, primaryHeight: primary),
               surface: surface, members: members)
         PerfBench.time("silo.surface") { surface.open(on: screen, visible: visible) }
@@ -178,8 +234,13 @@ final class Silo {
         self.surface = surface
         self.members = members
         active = true
+        paused = false
         arriving = 0
         current = nil
+        split = SplitLayout()
+        shown = []
+        drag = nil
+        notice = nil
         previousTop = nil
         placing = 0
         message = nil
@@ -188,6 +249,7 @@ final class Silo {
     /// Switches to another window without leaving.
     func select(_ source: Source) {
         guard active else { return }
+        notice = nil
         do {
             present(source, try PerfBench.time("silo.resolve") { try self.handle(for: source) })
             // Start looking again now rather than at the end of a slow pause.
@@ -213,41 +275,248 @@ final class Silo {
 
     private func present(_ source: Source, _ handle: any SiloHandle) {
         guard let binding = source.binding?.window else { return }
-        message = nil
+        hold(binding, handle)
+        show(binding)
+    }
+
+    /// Remembers where the window was, once, before anything moves it.
+    private func hold(_ binding: WindowBinding, _ handle: any SiloHandle) {
         if staged[binding] == nil, let original = handle.frame {
             staged[binding] = Staged(handle: handle, original: original)
-            PerfBench.time("silo.place") { putOnStage(handle, original) }
         }
+    }
+
+    /// Puts the window on the stage, with the rest of the split if it belongs to one.
+    private func show(_ binding: WindowBinding) {
+        let before = shown
+        message = nil
+        for window in split.windows where window != binding && staged[window]?.handle.isGone != false {
+            split = split.removing(window)
+        }
+        if split.count < 2 { split = SplitLayout() }
+        current = binding
+        let panes = layout.windows
+        shown = panes
+        PerfBench.time("silo.place") { arrange() }
         // One read of the window order serves both.
         let rows = PerfBench.time("silo.rows") { Set(system.rows().map(\.id)) }
         seen = rows
         placing = 0
-        known = rows.subtracting([binding.windowID])
-        current = binding
+        missing = 0
+        lifts = 0
+        if max(before.count, panes.count) > 1, !Set(before).isDisjoint(with: panes) {
+            // Partly the same windows. A dialog that opened over one of them stays with it.
+            known = known.union(before.map(\.windowID)).subtracting(panes.map(\.windowID))
+        } else {
+            known = rows.subtracting(panes.map(\.windowID))
+        }
         previousTop = binding
         arriving = Self.patience
-        PerfBench.time("silo.raise") { handle.raise() }
-        PerfBench.time("silo.cover") { surface?.cover(below: binding.windowID) }
+        PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
+        guard panes.count > 1, let surface else {
+            PerfBench.time("silo.cover") { surface?.cover(below: binding.windowID) }
+            return
+        }
+        // Only those that something covers: one that is up already keeps its dialogs above it.
+        let covered = SiloStep.covered(panes, in: system.rows(), backdrop: surface.backdropID, known: known)
+        for window in covered where window != binding { staged[window]?.handle.lift() }
+        if overlaps { staged[binding]?.handle.lift() }
+        cover(system.rows())
     }
 
-    private func putOnStage(_ handle: any SiloHandle, _ original: CGRect) {
-        let target = SiloLayout.place(original.size, on: stage)
-        handle.place(target)
+    /// The backdrop goes directly beneath the lowest window on the stage.
+    private func cover(_ rows: [SiloRow]) {
+        let panes = layout.windows
+        let lowest = panes.count > 1 ? rows.last { panes.contains($0.binding) }?.binding : nil
+        if let window = lowest ?? current { surface?.cover(below: window.windowID) }
+    }
+
+    /// Moves every window on the stage that does not have its present place yet.
+    private func arrange() {
+        guard showsSplit else {
+            if let current, let item = staged[current], item.cell != stage { putOnStage(current) }
+            return
+        }
+        // Once more after learning that a window cannot get small enough, so that the
+        // others make room for it.
+        for _ in 0..<2 {
+            let least = self.least
+            for (window, cell) in split.frames(in: stage, least: least) where staged[window]?.cell != cell {
+                put(window, in: cell)
+            }
+            if self.least == least { break }
+        }
+    }
+
+    private var least: [WindowBinding: CGSize] { staged.mapValues(\.least) }
+
+    private func putOnStage(_ window: WindowBinding) {
+        guard let item = staged[window] else { return }
+        staged[window]?.cell = stage
+        let target = SiloLayout.place(item.original.size, on: stage)
+        item.handle.place(target)
         // An app may keep a larger size or snap to its own steps. Centre what it chose.
-        if let actual = handle.frame, actual.size != target.size {
-            handle.place(CGRect(origin: SiloLayout.origin(actual.size, on: stage), size: actual.size))
+        if let actual = item.handle.frame, actual.size != target.size {
+            item.handle.place(CGRect(origin: SiloLayout.origin(actual.size, on: stage), size: actual.size))
+        }
+    }
+
+    /// Fills its part of the split, as far as the window allows.
+    private func put(_ window: WindowBinding, in cell: CGRect) {
+        guard let item = staged[window] else { return }
+        staged[window]?.cell = cell
+        let size = CGSize(width: max(item.least.width, min(item.most.width, cell.width)),
+                          height: max(item.least.height, min(item.most.height, cell.height)))
+        let target = CGRect(origin: SplitLayout.origin(size, in: cell, stage: stage), size: size)
+        item.handle.place(target)
+        guard let actual = item.handle.frame, actual.size != size else { return }
+        let final = SplitLayout.origin(actual.size, in: cell, stage: stage)
+        if actual.origin != final { item.handle.place(CGRect(origin: final, size: actual.size)) }
+        // A window held still by a dialog says nothing about the sizes it can have.
+        guard let settled = item.handle.frame, abs(settled.minX - final.x) <= 1, abs(settled.minY - final.y) <= 1 else { return }
+        // A few points are the steps in which a Terminal window grows, not a limit.
+        for side in [\CGSize.width, \CGSize.height] {
+            if actual.size[keyPath: side] > size[keyPath: side] + SplitLayout.gap { staged[window]?.least[keyPath: side] = actual.size[keyPath: side] }
+            if actual.size[keyPath: side] < size[keyPath: side] - SplitLayout.gap * 3 { staged[window]?.most[keyPath: side] = actual.size[keyPath: side] }
         }
     }
 
     /// True if the window is still exactly where it was, and that is not on the stage.
     private func isBackInPlace(_ binding: WindowBinding) -> Bool {
         guard let item = staged[binding], let frame = item.handle.frame else { return false }
-        return TileGrid.matches(frame, item.original) && !stage.contains(frame)
+        let place = (item.cell ?? stage).insetBy(dx: -1, dy: -1)
+        return TileGrid.matches(frame, item.original) && !place.contains(frame)
+    }
+
+    /// True if two windows of the split had to be put partly on top of each other.
+    private var overlaps: Bool {
+        guard showsSplit else { return false }
+        let frames = split.frames(in: stage, least: least)
+        return frames.contains { window, cell in
+            guard let least = staged[window]?.least else { return false }
+            return least.width > cell.width + 1 || least.height > cell.height + 1
+        }
+    }
+
+    // MARK: Splitting
+
+    /// Follows a card dragged out of the switcher. True while it is over the stage, or past
+    /// it on another display. Over the switcher the drag is about the order there.
+    func carry(_ window: WindowBinding, title: String, icon: NSImage?, picture: CGImage?,
+               pointer: CGPoint, name: (WindowBinding) -> String) -> Bool {
+        let point = CGPoint(x: pointer.x, y: primaryHeight - pointer.y)
+        guard active, point.x >= stage.minX - SiloLayout.margin / 2 else { cancelDrag(); return false }
+        // The edge of the stage is not the edge of the display. Let go anywhere past it.
+        let drop = stage.insetBy(dx: -SiloLayout.margin, dy: -100).contains(point) ? self.drop(of: window, at: point) : nil
+        drag = SiloDrag(window: window, title: title, icon: icon, picture: picture, pointer: point,
+                        drop: drop, replaced: drop?.replaces.map(name))
+        surface?.showDrop(true)
+        return true
+    }
+
+    func cancelDrag() {
+        guard drag != nil else { return }
+        drag = nil
+        surface?.showDrop(false)
+    }
+
+    /// Nil where letting go would change nothing.
+    func drop(of window: WindowBinding, at point: CGPoint) -> SplitDrop? {
+        guard layout.windows != [window] else { return nil }
+        let drop = layout.dropping(window, at: point, in: stage, least: least)
+        return drop?.layout == layout ? nil : drop
+    }
+
+    /// Where a window added without a drag would be let go.
+    func nextPlace(for window: WindowBinding) -> CGPoint? {
+        layout.adding(window, in: stage, least: least).map { CGPoint(x: $0.region.midX, y: $0.region.midY) }
+    }
+
+    /// While a browser moves a tab between its windows they come forward one after another.
+    /// None of that is the person going somewhere.
+    func pause() { paused = true }
+
+    func unpause() { paused = false }
+
+    /// Back to the window in use.
+    func resume() {
+        guard paused else { return }
+        paused = false
+        guard active, let current else { return }
+        show(current)
+    }
+
+    func say(_ text: String) { notice = text }
+
+    var canAdd: Bool { current != nil && layout.count < SplitLayout.most }
+
+    /// Adds a window in the next free place, for a click or VoiceOver instead of a drag.
+    func add(_ source: Source) {
+        guard let window = source.binding?.window, let drop = layout.adding(window, in: stage, least: least) else { return }
+        self.split(with: source, drop)
+    }
+
+    /// Lets go of a window on the stage. If it cannot be reached or moved, everything stays
+    /// as it was and the switcher says why.
+    func split(with source: Source, _ drop: SplitDrop) {
+        guard active, let window = source.binding?.window, drop.layout.contains(window) else { return }
+        notice = nil
+        let before = split, last = current
+        do { hold(window, try handle(for: source)) } catch {
+            notice = error.localizedDescription
+            return
+        }
+        guard staged[window] != nil else { notice = "\(source.appName)’s window did not answer."; return }
+        split = drop.layout.count > 1 ? drop.layout : SplitLayout()
+        show(window)
+        if showsSplit, isBackInPlace(window) {
+            split = before
+            notice = "\(source.appName)’s window can’t be moved now, so it was left out. If it has a dialog open, close it and try again."
+            show(last ?? window)
+        } else if overlaps {
+            notice = "Not every window gets small enough, so some overlap. Click one to bring it to the front."
+        }
+        if watcher != nil { watch() }
+    }
+
+    /// Takes a window out of the split. It goes back behind the backdrop, and to its old
+    /// place when the person leaves.
+    func takeOut(_ window: WindowBinding) {
+        guard active, split.contains(window) else { return }
+        notice = nil
+        let shows = showsSplit
+        // Work goes on in the window that was in use, or in one that grew.
+        let rest = split.removing(window)
+        let next = current == window ? rest.windows.first : current
+        split = rest.count > 1 ? rest : SplitLayout()
+        guard shows, let next else { return }
+        show(next)
+        if watcher != nil { watch() }
+    }
+
+    /// Brings windows of the split above others that came between them, for example when
+    /// Command-Tab brings all windows of an app forward.
+    private func lift(_ windows: [WindowBinding], _ rows: [SiloRow]) {
+        let order = rows.map(\.id)
+        if order != lifted { lifts = min(lifts, 1); lifted = order }
+        lifts += 1
+        switch lifts {
+        case 1, 2:
+            for window in windows.reversed() { staged[window]?.handle.lift() }
+            // Where windows overlap, the one in use stays on top.
+            if overlaps, let current { staged[current]?.handle.lift() }
+        case 3:
+            // An app that does not come up unless it is asked to be in front.
+            for window in windows.reversed() where window != current { staged[window]?.handle.raise() }
+            if let current { staged[current]?.handle.raise(); arriving = Self.patience }
+        default: break
+        }
+        cover(system.rows())
     }
 
     /// One look at the window order. Runs a few times a second and on every app switch.
     func check() {
-        guard active, let surface, surface.isOnActiveSpace else { return }
+        guard active, !paused, let surface, surface.isOnActiveSpace else { return }
         let rows = system.rows()
         let ids = Set(rows.map(\.id))
         if ids != seen {
@@ -256,7 +525,9 @@ final class Silo {
         }
         if placing > 0, let current {
             placing -= 1
-            if isBackInPlace(current), let item = staged[current] { putOnStage(item.handle, item.original) }
+            for window in layout.windows where isBackInPlace(window) {
+                if showsSplit, let cell = staged[window]?.cell { put(window, in: cell) } else { putOnStage(current) }
+            }
         }
         let top = SiloStep.top(rows, frontPID: system.frontPID)
         if arriving > 0, let current, rows.contains(where: { $0.binding == current }) {
@@ -266,18 +537,26 @@ final class Silo {
                 arriving -= 1
                 // An app coming forward can put its previous window back on top. Ask once more.
                 if arriving == Self.patience / 2 { staged[current]?.handle.raise() }
-                surface.cover(below: current.windowID)
+                cover(rows)
                 previousTop = top
                 return
             }
         }
         let group = members()
-        let step = SiloStep.next(rows: rows, current: current, backdrop: surface.backdropID, top: top,
+        let step = SiloStep.next(rows: rows, panes: layout.windows, current: current, backdrop: surface.backdropID, top: top,
                                  previousTop: previousTop, members: Set(group.compactMap(\.binding?.window)), known: known)
         previousTop = top ?? previousTop
+        if case .lost = step {} else { missing = 0 }
         switch step {
-        case .nothing: break
-        case .cover: if let current { surface.cover(below: current.windowID) }
+        case .nothing: lifts = 0
+        case .cover: cover(rows)
+        case .lift(let windows): lift(windows, rows)
+        case .focus(let window): current = window
+        case .lost(let windows):
+            // The list can miss a window for a moment while it changes size.
+            missing += 1
+            guard missing >= Self.missingLooks || windows.allSatisfy({ staged[$0]?.handle.isGone != false }) else { return }
+            for window in windows { takeOut(window) }
         case .follow(let binding):
             guard let source = group.first(where: { $0.binding?.window == binding }) else { return }
             select(source)
@@ -321,9 +600,13 @@ final class Silo {
                 item.handle.place(item.original)
             }
             if item.handle.frame.map({ TileGrid.matches($0, item.original) }) == true { staged[binding] = nil }
+            else { staged[binding]?.cell = nil }
         }
         surface?.close()
         surface = nil
+        split = SplitLayout()
+        drag = nil
+        notice = nil
         current = nil
         message = nil
         members = { [] }
@@ -414,6 +697,8 @@ final class LiveSiloSystem: SiloSystem {
         return true
     }
 
+    static func title(_ binding: WindowBinding) -> String? { info(binding)?[kCGWindowName as String] as? String }
+
     private static func info(_ binding: WindowBinding) -> [String: Any]? {
         (CGWindowListCopyWindowInfo([.optionIncludingWindow], binding.windowID) as? [[String: Any]])?
             .first { Self.binding($0) == binding }
@@ -483,6 +768,8 @@ final class LiveSiloHandle: SiloHandle {
         // Setters can return before the app commits the frame. Wait briefly, reads only.
         try? TileGrid.verify(target, label: "") { AX.frame(element) }
     }
+
+    func lift() { AXUIElementPerformAction(element, kAXRaiseAction as CFString) }
 
     func raise() {
         AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
@@ -589,11 +876,16 @@ private final class SiloHostingView<Content: View>: NSHostingView<Content> {
 final class SiloPanels: SiloSurface {
     private let backdrop = SiloPanel(.zero, level: .normal)
     private let rail = SiloPanel(.zero, level: .floating)
+    /// Over the windows during a drag. Clicks go through it.
+    private let hint = SiloPanel(.zero, level: NSWindow.Level(NSWindow.Level.floating.rawValue + 1))
+    private weak var silo: Silo?
     private var curtain: DockCurtain?
     var backdropID: UInt32 { UInt32(max(0, backdrop.windowNumber)) }
     var isOnActiveSpace: Bool { backdrop.isOnActiveSpace }
 
     init<Rail: View>(silo: Silo, @ViewBuilder rail content: @escaping () -> Rail) {
+        self.silo = silo
+        hint.ignoresMouseEvents = true
         backdrop.backgroundColor = .black
         backdrop.isOpaque = true
         backdrop.contentView = SiloHostingView(rootView: SiloStage(silo: silo))
@@ -604,6 +896,12 @@ final class SiloPanels: SiloSurface {
     func open(on screen: NSScreen, visible: CGRect) {
         backdrop.setFrame(screen.frame, display: true)
         rail.setFrame(SiloLayout.rail(in: visible), display: true)
+        if let silo {
+            let primary = NSScreen.screens.first?.frame.height ?? screen.frame.height
+            hint.setFrame(screen.frame, display: false)
+            hint.contentView = NSHostingView(rootView: SplitDropView(
+                silo: silo, origin: CGPoint(x: screen.frame.minX, y: primary - screen.frame.maxY)))
+        }
         backdrop.orderFrontRegardless()
         rail.orderFrontRegardless()
         curtain?.close()
@@ -612,7 +910,10 @@ final class SiloPanels: SiloSurface {
 
     func cover(below window: UInt32) { backdrop.order(.below, relativeTo: Int(window)) }
     func coverEverything() { backdrop.orderFrontRegardless() }
-    func close() { curtain?.close(); curtain = nil; rail.close(); backdrop.close() }
+    func showDrop(_ shows: Bool) {
+        if !shows { hint.orderOut(nil) } else if !hint.isVisible { hint.orderFrontRegardless() }
+    }
+    func close() { curtain?.close(); curtain = nil; hint.close(); rail.close(); backdrop.close() }
 }
 
 /// Rebuilds the switcher whenever what it reads changes, such as the current window.

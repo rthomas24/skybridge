@@ -12,6 +12,7 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         let binding: WindowBinding
         var rect: CGRect
         var minimum = CGSize.zero
+        var maximum = CGSize(width: 9999, height: 9999)
         var gone = false
         var stuck = false
         init(_ desktop: FakeDesktop, _ binding: WindowBinding, _ rect: CGRect) {
@@ -22,9 +23,15 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         func place(_ frame: CGRect) {
             guard !stuck else { return }
             rect = CGRect(x: frame.minX, y: frame.minY,
-                          width: max(minimum.width, frame.width), height: max(minimum.height, frame.height))
+                          width: min(maximum.width, max(minimum.width, frame.width)),
+                          height: min(maximum.height, max(minimum.height, frame.height)))
         }
         func raise() { desktop.front(self) }
+        func lift() {
+            guard !desktop.refusesToLift else { return }
+            desktop.order.removeAll { $0 == binding.windowID }
+            desktop.order.insert(binding.windowID, at: 0)
+        }
     }
 
     static let backdrop: UInt32 = 999
@@ -36,6 +43,9 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
     var backdropID: UInt32 { Self.backdrop }
     var refuses: Set<UInt32> = []
     var isClosed = false
+    var refusesToLift = false
+    var showsDrop = false
+    func showDrop(_ shows: Bool) { showsDrop = shows }
 
     func add(_ pid: Int32, _ id: UInt32, _ rect: CGRect = CGRect(x: 10, y: 40, width: 600, height: 400)) -> Window {
         let window = Window(self, WindowBinding(processID: pid, windowID: id), rect)
@@ -285,6 +295,236 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         a.minimum = CGSize(width: 1600, height: 950)
         _ = start(desktop, [a])
         #expect(a.rect.origin == stage.origin)
+    }
+
+    // MARK: Splitting
+
+    private func frames(_ windows: [FakeDesktop.Window]) -> [CGRect] { windows.map(\.rect) }
+
+    /// Drops at a point given as a part of the stage.
+    private func drop(_ silo: Silo, _ source: Source, _ x: CGFloat, _ y: CGFloat) {
+        let point = CGPoint(x: stage.minX + stage.width * x, y: stage.minY + stage.height * y)
+        if let drop = silo.drop(of: source.binding!.window, at: point) { silo.split(with: source, drop) }
+        for _ in 0..<3 { silo.check() }
+    }
+
+    private func four(_ desktop: FakeDesktop) -> (Silo, [FakeDesktop.Window], [Source]) {
+        let windows = (1...5).map { desktop.add(Int32($0), UInt32($0 * 10 + 1)) }
+        let (silo, sources) = start(desktop, windows)
+        drop(silo, sources[1], 0.9, 0.5)
+        drop(silo, sources[2], 0.9, 0.9)
+        drop(silo, sources[3], 0.1, 0.9)
+        return (silo, windows, sources)
+    }
+
+    @Test func droppingWindowsBuildsAGridOfFourAndLeavingPutsThemBack() {
+        let desktop = FakeDesktop()
+        let (silo, windows, _) = four(desktop)
+        let shown = Array(windows.prefix(4))
+        #expect(silo.showsSplit && silo.split.count == 4)
+        #expect(Set(desktop.showing) == [11, 21, 31, 41] && desktop.frontPID == 4)
+        // Reading order: first top left, second top right, fourth bottom left, third bottom right.
+        #expect(silo.split.windows.map(\.windowID) == [11, 21, 41, 31])
+        for window in shown {
+            #expect(stage.contains(window.rect))
+            #expect(shown.allSatisfy { $0 === window || !$0.rect.intersects(window.rect) })
+        }
+        #expect(silo.end() == nil)
+        #expect(windows.allSatisfy { $0.rect == CGRect(x: 10, y: 40, width: 600, height: 400) })
+        #expect(!silo.showsSplit && silo.split.count == 0)
+    }
+
+    @Test func aFifthWindowReplacesTheOneItIsDroppedOn() {
+        let desktop = FakeDesktop()
+        let (silo, windows, sources) = four(desktop)
+        let place = windows[1].rect
+        #expect(silo.drop(of: windows[4].binding, at: CGPoint(x: place.midX, y: place.midY))?.replaces == windows[1].binding)
+        drop(silo, sources[4], 0.9, 0.1)
+        #expect(silo.split.windows.map(\.windowID) == [11, 51, 41, 31] && windows[4].rect == place)
+        #expect(Set(desktop.showing) == [11, 51, 41, 31])
+        // One that is there already changes places instead.
+        drop(silo, sources[0], 0.9, 0.9)
+        #expect(silo.split.windows.map(\.windowID) == [31, 51, 41, 11])
+    }
+
+    @Test func anotherWindowOpensAloneAndTheSplitComesBack() {
+        let desktop = FakeDesktop()
+        let (silo, windows, sources) = four(desktop)
+        let before = frames(Array(windows.prefix(4)))
+        silo.select(sources[4])
+        silo.check()
+        #expect(desktop.showing == [51] && !silo.showsSplit && silo.split.count == 4)
+        silo.select(sources[2])
+        silo.check()
+        #expect(silo.showsSplit && silo.current == windows[2].binding)
+        #expect(Set(desktop.showing) == [11, 21, 31, 41] && frames(Array(windows.prefix(4))) == before)
+    }
+
+    @Test func takingWindowsOutGivesTheirRoomToTheOthers() {
+        let desktop = FakeDesktop()
+        let (silo, windows, _) = four(desktop)
+        silo.takeOut(windows[3].binding)
+        silo.check()
+        #expect(Set(desktop.showing) == [11, 21, 31])
+        #expect(windows[0].rect.height == stage.height)
+        silo.takeOut(windows[0].binding)
+        silo.takeOut(windows[1].binding)
+        silo.check()
+        #expect(desktop.showing == [31] && !silo.showsSplit && silo.split.count == 0)
+        // Alone again, at its own size.
+        #expect(windows[2].rect.size == CGSize(width: 600, height: 400) && stage.contains(windows[2].rect))
+    }
+
+    @Test func aClosedWindowLeavesTheSplitAndTheOthersFillIt() {
+        let desktop = FakeDesktop()
+        let (silo, windows, _) = four(desktop)
+        desktop.close(windows[1])
+        silo.check()
+        #expect(silo.split.count == 3 && silo.message == nil)
+        #expect(windows[2].rect.height == stage.height)
+        // A window that is only missing from the list for a moment stays.
+        desktop.order.removeAll { $0 == 11 }
+        silo.check()
+        #expect(silo.split.count == 3)
+        desktop.order.append(11)
+        for _ in 0..<3 { silo.check() }
+        #expect(silo.split.count == 3 && Set(desktop.showing) == [11, 31, 41])
+        for window in windows { desktop.close(window) }
+        silo.check()
+        #expect(silo.current == nil && silo.message != nil && desktop.showing.isEmpty)
+    }
+
+    @Test func clickingAnotherWindowOfTheSplitOnlyMovesTheMark() {
+        let desktop = FakeDesktop()
+        let (silo, windows, _) = four(desktop)
+        let before = frames(windows)
+        desktop.front(windows[0])
+        silo.check()
+        #expect(silo.current == windows[0].binding && silo.showsSplit && frames(windows) == before)
+    }
+
+    @Test func otherWindowsOfAnAppDoNotComeBetweenTheSplit() {
+        let desktop = FakeDesktop()
+        let (silo, windows, _) = four(desktop)
+        let sibling = desktop.add(1, 12)
+        // Known from before the split: show it, then return.
+        silo.select(source(sibling)); silo.check()
+        silo.select(source(windows[1])); silo.check()
+        // Command-Tab brings both windows of the app forward.
+        desktop.front(sibling)
+        desktop.front(windows[0])
+        for _ in 0..<3 { silo.check() }
+        #expect(Set(desktop.showing) == [11, 21, 31, 41] && silo.current == windows[0].binding)
+    }
+
+    @Test func anAppThatOnlyComesUpInFrontIsStillShown() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11), other = desktop.add(3, 31), b = desktop.add(2, 21)
+        let (silo, sources) = start(desktop, [a, b])
+        drop(silo, sources[1], 0.9, 0.5)
+        desktop.refusesToLift = true
+        desktop.order = [21, other.binding.windowID, 11, FakeDesktop.backdrop]
+        for _ in 0..<8 { silo.check() }
+        #expect(Set(desktop.showing) == [11, 21] && desktop.frontPID == 2 && silo.current == b.binding)
+    }
+
+    @Test func aDialogStaysWhileTheSplitChanges() {
+        let desktop = FakeDesktop()
+        let b = desktop.add(2, 21), a = desktop.add(1, 11)
+        let (silo, sources) = start(desktop, [a, b])
+        _ = desktop.add(1, 13)
+        silo.check()
+        drop(silo, sources[1], 0.9, 0.5)
+        #expect(Set(desktop.showing) == [11, 21, 13])
+    }
+
+    @Test func theOthersMakeRoomForAWindowThatStaysWide() {
+        let desktop = FakeDesktop()
+        let b = desktop.add(2, 21), a = desktop.add(1, 11)
+        b.minimum.width = 900
+        let (silo, sources) = start(desktop, [a, b])
+        drop(silo, sources[1], 0.9, 0.5)
+        #expect(b.rect.width == 900 && b.rect.maxX == stage.maxX && silo.notice == nil)
+        #expect(a.rect.maxX < b.rect.minX && a.rect.minX == stage.minX)
+    }
+
+    @Test func windowsThatCannotFitOverlapOnTheStageAndSaySo() {
+        let desktop = FakeDesktop()
+        let b = desktop.add(2, 21), a = desktop.add(1, 11)
+        a.minimum.width = 900; b.minimum.width = 900
+        let (silo, sources) = start(desktop, [a, b])
+        drop(silo, sources[1], 0.9, 0.5)
+        #expect(stage.contains(a.rect) && stage.contains(b.rect) && silo.notice != nil)
+        #expect(silo.showsSplit && desktop.showing.first == 21)
+    }
+
+    @Test func aSmallFixedWindowIsCentredInItsPlace() {
+        let desktop = FakeDesktop()
+        let b = desktop.add(2, 21), a = desktop.add(1, 11)
+        b.maximum = CGSize(width: 230, height: 400)
+        let (silo, sources) = start(desktop, [a, b])
+        drop(silo, sources[1], 0.9, 0.5)
+        #expect(b.rect.size == b.maximum && silo.notice == nil)
+        #expect(abs(b.rect.midX - (stage.midX + stage.maxX + 5) / 2) <= 2 && abs(b.rect.midY - stage.midY) <= 1)
+    }
+
+    @Test func aWindowThatCannotBeMovedIsLeftOutAndNothingChanges() {
+        let desktop = FakeDesktop()
+        let c = desktop.add(3, 31), b = desktop.add(2, 21), a = desktop.add(1, 11)
+        let (silo, sources) = start(desktop, [a, b, c])
+        drop(silo, sources[1], 0.9, 0.5)
+        let before = frames([a, b])
+        c.stuck = true
+        drop(silo, sources[2], 0.9, 0.9)
+        #expect(silo.split.count == 2 && frames([a, b]) == before && silo.notice != nil)
+        #expect(Set(desktop.showing) == [11, 21])
+        desktop.refuses = [31]
+        c.stuck = false
+        silo.end()
+        let (again, more) = start(desktop, [a, b, c])
+        drop(again, more[2], 0.9, 0.5)
+        #expect(!again.showsSplit && again.notice == "cannot match" && desktop.showing == [11])
+    }
+
+    @Test func aDragShowsWhereTheWindowLandsOnlyOverTheStage() {
+        let desktop = FakeDesktop()
+        let b = desktop.add(2, 21), a = desktop.add(1, 11)
+        let (silo, _) = start(desktop, [a, b])
+        func carry(_ window: FakeDesktop.Window, _ x: CGFloat, _ y: CGFloat) -> Bool {
+            // Without a display the height of the main one counts as zero.
+            silo.carry(window.binding, title: "", icon: nil, picture: nil, pointer: CGPoint(x: x, y: -y), name: { _ in "" })
+        }
+        #expect(!carry(b, 100, 300) && silo.drag == nil && !desktop.showsDrop)
+        #expect(carry(b, stage.maxX - 20, stage.midY) && desktop.showsDrop)
+        #expect(silo.drag?.drop?.region.minX ?? 0 > stage.midX)
+        #expect(carry(b, stage.maxX + 500, stage.midY) && silo.drag?.drop == nil)
+        // The window that is alone on the stage has nowhere else to go.
+        #expect(carry(a, stage.maxX - 20, stage.midY) && silo.drag?.drop == nil)
+        #expect(!carry(b, 100, 300) && silo.drag == nil && !desktop.showsDrop)
+    }
+
+    /// A browser brings its windows forward one after another while it moves a tab.
+    @Test func nothingIsFollowedWhileATabMoves() {
+        let desktop = FakeDesktop()
+        let c = desktop.add(3, 31), b = desktop.add(2, 21), a = desktop.add(1, 11)
+        let (silo, sources) = start(desktop, [a, b, c])
+        drop(silo, sources[1], 0.9, 0.5)
+        silo.pause()
+        desktop.front(c)
+        for _ in 0..<3 { silo.check() }
+        #expect(silo.current == b.binding && silo.showsSplit)
+        silo.resume()
+        for _ in 0..<3 { silo.check() }
+        #expect(Set(desktop.showing) == [11, 21] && desktop.frontPID == 2)
+    }
+
+    @Test func addingWithoutADragFillsTheNextPlace() {
+        let desktop = FakeDesktop()
+        let windows = (1...5).map { desktop.add(Int32($0), UInt32($0 * 10 + 1)) }
+        let (silo, sources) = start(desktop, windows)
+        for source in sources.dropFirst() { silo.add(source); silo.check() }
+        #expect(silo.split.count == 4 && !silo.canAdd && !silo.split.contains(windows[4].binding))
+        #expect(windows[0].rect.origin == stage.origin)
     }
 
     @Test func theStackComesBackOnlyOutsideSkybridge() {
