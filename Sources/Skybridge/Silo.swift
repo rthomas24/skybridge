@@ -156,11 +156,11 @@ final class Silo {
     /// matched with certainty.
     func enter(_ source: Source, on screen: NSScreen, visible: CGRect, surface: any SiloSurface,
                members: @escaping () -> [Source]) throws {
-        let handle = try handle(for: source)
+        let handle = try PerfBench.time("silo.resolve") { try handle(for: source) }
         let primary = NSScreen.screens.first?.frame.height ?? screen.frame.height
         begin(stage: SiloLayout.stage(in: visible, primaryHeight: primary),
               surface: surface, members: members)
-        surface.open(on: screen, visible: visible)
+        PerfBench.time("silo.surface") { surface.open(on: screen, visible: visible) }
         present(source, handle)
         watch()
     }
@@ -182,7 +182,7 @@ final class Silo {
     func select(_ source: Source) {
         guard active else { return }
         do {
-            present(source, try handle(for: source))
+            present(source, try PerfBench.time("silo.resolve") { try handle(for: source) })
             // Start looking again now rather than at the end of a slow pause.
             if watcher != nil { watch() }
         } catch {
@@ -209,19 +209,21 @@ final class Silo {
         message = nil
         if staged[binding] == nil, let original = handle.frame {
             staged[binding] = Staged(handle: handle, original: original)
-            let target = SiloLayout.place(original.size, on: stage)
-            handle.place(target)
-            // An app may keep a larger size or snap to its own steps. Centre what it chose.
-            if let actual = handle.frame, actual.size != target.size {
-                handle.place(CGRect(origin: SiloLayout.origin(actual.size, on: stage), size: actual.size))
+            PerfBench.time("silo.place") {
+                let target = SiloLayout.place(original.size, on: stage)
+                handle.place(target)
+                // An app may keep a larger size or snap to its own steps. Centre what it chose.
+                if let actual = handle.frame, actual.size != target.size {
+                    handle.place(CGRect(origin: SiloLayout.origin(actual.size, on: stage), size: actual.size))
+                }
             }
         }
-        known = Set(system.rows().map(\.id)).subtracting([binding.windowID])
+        known = PerfBench.time("silo.rows") { Set(system.rows().map(\.id)).subtracting([binding.windowID]) }
         current = binding
         previousTop = binding
         arriving = Self.patience
-        handle.raise()
-        surface?.cover(below: binding.windowID)
+        PerfBench.time("silo.raise") { handle.raise() }
+        PerfBench.time("silo.cover") { surface?.cover(below: binding.windowID) }
     }
 
     /// One look at the window order. Runs a few times a second and on every app switch.

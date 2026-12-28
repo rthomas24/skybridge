@@ -167,10 +167,12 @@ final class DesktopSession {
         try silo.enter(source, on: screen, visible: desktopArea.flatMap { $0.display == screen.frame ? $0.visible : nil } ?? screen.visibleFrame,
                        surface: SiloPanels(silo: silo, rail: rail), members: members)
         // Only now, with the backdrop up, so the desktop never shows in between.
-        leave()
-        returnPanel?.close()
-        returnPanel = nil
-        window?.orderBack(nil)
+        PerfBench.time("silo.leaveGrid") {
+            leave()
+            returnPanel?.close()
+            returnPanel = nil
+            window?.orderBack(nil)
+        }
     }
 
     func leave() {
