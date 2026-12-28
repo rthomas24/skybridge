@@ -219,7 +219,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DesktopSession.shared.restore()
         DesktopSession.shared.leave()
         AppDelegate.store?.stopCaptureAndPurge()
-        try? AppDelegate.store?.save()
+        // A benchmark run leaves the saved workspace as it found it.
+        if PerfBench.shared == nil { try? AppDelegate.store?.save() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

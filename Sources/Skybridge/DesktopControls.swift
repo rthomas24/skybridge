@@ -78,6 +78,7 @@ struct DesktopPreview: View {
             ZStack {
                 Color.black.opacity(0.08)
                 if let frame {
+                    let _ = PerfBench.shared?.drew(frame)
                     Button(action: open) {
                         GeometryReader { geo in
                             let size = PreviewSizing.fit(

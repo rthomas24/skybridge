@@ -114,13 +114,26 @@ struct RootView: View {
             if session.presenting { stacked = false }
             Task { await autoPreview() }
         }
+        .task { await PerfBench.shared?.run(store: store, map: map) }
+        .onReceive(NotificationCenter.default.publisher(for: PerfBench.request)) { note in
+            switch note.object as? PerfBench.Request {
+            case .open(let id, let stack)?:
+                stacked = stack
+                if let source = store.source(id) { openWindow(source) }
+            case .back?:
+                opening = nil
+                stacked = false
+                session.show()
+            case nil: break
+            }
+        }
         .onChange(of: store.sourcesHidden) {
             if store.sourcesHidden { session.expanded = nil }
         }
         .onChange(of: showPermissions) { access = DesktopAccess.check() }
         .task(id: live.map(\.binding)) {
             while !Task.isCancelled {
-                if !live.isEmpty { outlines = OutlineMap.read(live) }
+                if !live.isEmpty { outlines = PerfBench.time("outlines") { OutlineMap.read(live) } }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -128,7 +141,9 @@ struct RootView: View {
             // Attention signals: look once a second while previews run and nobody is away.
             while !Task.isCancelled {
                 if !shared.isEmpty, !session.screenAway, !map.capture.isStopped {
-                    Attention.shared.scan(previews: shared, map: map, tabs: BrowserTabs.shared.tabs, apps: apps)
+                    PerfBench.time("attention") {
+                        Attention.shared.scan(previews: shared, map: map, tabs: BrowserTabs.shared.tabs, apps: apps)
+                    }
                 } else if !Attention.shared.signals.isEmpty, map.capture.isStopped || session.screenAway {
                     Attention.shared.clearAll()
                 }
@@ -159,10 +174,10 @@ struct RootView: View {
                     $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier &&
                         !store.privacy.isExcluded(bundleID: $0.bundleIdentifier)
                 }.sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
-                if !picking { await map.refresh() }
+                if !picking { await PerfBench.time("refresh") { await map.refresh() } }
                 // Tab titles are read only while Skybridge is in use, never while away.
                 if session.screenAway || NSApp.isHidden { BrowserTabs.shared.clear() }
-                else { BrowserTabs.shared.refresh(apps: apps) }
+                else { PerfBench.time("tabs") { BrowserTabs.shared.refresh(apps: apps) } }
                 await autoPreview()
                 if tick >= 2 || !live.isEmpty { starting = false }
                 try? await Task.sleep(for: .seconds(2))
@@ -255,6 +270,7 @@ struct RootView: View {
             if !feedback.isConfirmed { await map.refresh() }
             let result = OpenResult(confirmed: feedback.isConfirmed,
                                     stillOpen: store.source(source.id)?.binding == binding)
+            PerfBench.shared?.opened(result)
             guard opening == nil, !NSApp.isHidden else { return }
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == binding.processID
             if front || stacked {
