@@ -177,6 +177,7 @@ release() {
     mkdir -p dist/release
     mv "$image" "$final"
     (cd dist/release && shasum -a 256 "$(basename "$final")" > "$(basename "$final").sha256")
+    rm -rf "$WORK" # or macOS may open this spare copy instead of the installed app
     echo "Ready to publish: $final"
 }
 
@@ -194,6 +195,7 @@ local_test() {
     mount_image "$final"
     check_app "$MOUNT/$name.app" "$id"
     unmount
+    rm -rf "$WORK"
     echo "LOCAL TEST ONLY, not notarized, do not give this to anyone: $final"
 }
 
