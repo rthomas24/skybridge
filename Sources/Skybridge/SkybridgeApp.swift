@@ -154,6 +154,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in }
         }
     }
+    private func skydiveStarted() {
+        let session = DesktopSession.shared
+        guard SkydiveOpening.opens(away: session.screenAway,
+                                   gridInFront: session.presenting && !NSApp.isHidden && NSApp.isActive,
+                                   onStage: session.silo.active, stacked: session.stackOn,
+                                   arranged: session.arranged) else { return }
+        enterSkybridge()
+    }
     @objc private func openSettings() {
         enterSkybridge()
         DesktopSession.shared.openSettings()
@@ -171,6 +179,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DesktopSession.shared.stackSpace.recover()
         DesktopSession.shared.confirmStackSpace()
         Updates.shared.start()
+        SkydiveWatch.shared.started = { [weak self] in self?.skydiveStarted() }
+        // A benchmark run must not be interrupted.
+        SkydiveWatch.shared.set(SkydiveChoice.shared.opens && PerfBench.shared == nil)
 
         // Imagery is cleared whenever the screen locks, the session switches or the Mac sleeps.
         let workspace = NSWorkspace.shared.notificationCenter

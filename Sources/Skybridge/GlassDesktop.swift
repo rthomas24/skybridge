@@ -116,6 +116,7 @@ struct BackdropPicker: View {
 struct SettingsPanel: View {
     private let choice = BackdropChoice.shared
     @Bindable private var dock = DockChoice.shared
+    @Bindable private var skydive = SkydiveChoice.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -139,6 +140,17 @@ struct SettingsPanel: View {
             }
             .pickerStyle(.segmented).labelsHidden().controlSize(.large)
             .onChange(of: dock.alwaysShows) { DesktopSession.shared.fitDock() }
+            Divider()
+            Toggle(isOn: $skydive.opens) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Open with Skydive").font(.headline)
+                    Text("Opens Skybridge when you start talking to Skydive, with its microphone button or its shortcut. Skybridge has to be running in the menu bar.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .onChange(of: skydive.opens) { SkydiveWatch.shared.set(skydive.opens) }
         }
         .foregroundStyle(.white)
         .padding(20).frame(width: 380)

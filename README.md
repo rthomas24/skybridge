@@ -102,6 +102,9 @@ icons belong to their owners, who have no connection to Skybridge and do not end
   Skybridge, and change it any time with **Settings** at the top of the grid or ⌘,.
 - **Dock.** It hides automatically while Skybridge is open. **Settings** can keep it in
   view, together with the menu bar. This changes nothing in System Settings.
+- **Open with Skydive.** Turn this on in **Settings** and Skybridge opens when you start
+  talking to Skydive, with its microphone button or its shortcut. It is off at first, and
+  Skybridge has to be running in the menu bar.
 - **One-click updates.** The downloaded app can check for a new version and install it.
 
 ### Needs attention
@@ -241,12 +244,15 @@ What happens to your data:
 - **Alerts do not read your messages.** Skybridge checks whether a question is open and
   what number is on a Dock badge, not what the question says. An alert names only the app
   and the reason. "May be done" is a guess, made when a busy window goes still.
+- **Open with Skydive does not listen.** While it is on, Skybridge asks macOS whether
+  Skydive is using the microphone, yes or no. It never opens the microphone, and it
+  hears no sound and sees no keys.
 - **What is written to disk.** Settings only, on this Mac: no pictures, no
   window titles, no tab titles and no list of windows outside your workspaces. Your
   privacy settings and any tasks are kept in
-  `~/Library/Application Support/Skybridge/workspace.json`. Workspaces, your color
-  scheme and your Dock choice are kept in the app's preferences. A workspace is its name and, for each window,
-  the app and the number macOS gave that window. Remove a workspace to forget it, or
+  `~/Library/Application Support/Skybridge/workspace.json`. Workspaces and your color
+  scheme, Dock and Skydive choices are kept in the app's preferences. A workspace is its
+  name and, for each window, the app and the number macOS gave that window. Remove a workspace to forget it, or
   delete the file and the preferences to forget everything.
 
 ## Status
