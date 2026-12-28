@@ -45,6 +45,35 @@ import Testing
         #expect(Set(seen.map(Set.init)).count == 8)
     }
 
+    /// A window dragged by its title bar keeps its shape, everything stays filled, and holding
+    /// it still never makes the others jump, also where a window needs more than half.
+    @Test func draggingAWindowInsideTheSplitRearrangesTheOthers() {
+        var layouts = [SplitLayout(window(1))], seen = Set<[SplitLayout.Cells]>()
+        for id in 2...4 as ClosedRange<UInt32> {
+            layouts += layouts.filter { $0.count == id - 1 }.flatMap { layout in points.compactMap { layout.dropping(window(id), at: $0, in: stage)?.layout } }
+                .filter { seen.insert($0.panes.map(\.cells)).inserted }
+        }
+        #expect(Set(layouts.map(\.count)) == [1, 2, 3, 4])
+        // Also past the stage, where a dragged window's centre can be.
+        let centers = (0..<81).map { CGPoint(x: stage.minX + stage.width * (CGFloat($0 % 9) / 7 - 0.07), y: stage.minY + stage.height * (CGFloat($0 / 9) / 7 - 0.07)) }
+        for layout in layouts {
+            for own in layout.panes {
+                #expect(Set(layout.arrangements(moving: own.window).map { $0.panes.first { $0.window == own.window }!.cells }).count
+                        == [4: 1, 2: 2, 1: 4][own.cells.count])
+                for wide in [nil, window(1), window(2)] {
+                    let least = wide.map { [$0: CGSize(width: 900, height: 600)] } ?? [:]
+                    let wrong = centers.filter { point in
+                        let next = layout.moving(own.window, center: point, in: stage, least: least, present: layout)
+                        return !isWhole(next) || Set(next.windows) != Set(layout.windows)
+                            || next.panes.first { $0.window == own.window }?.cells.count != own.cells.count
+                            || layout.moving(own.window, center: point, in: stage, least: least, present: next) != next
+                    }
+                    #expect(wrong.isEmpty, "\(layout)")
+                }
+            }
+        }
+    }
+
     @Test func theFirstDropFollowsTheNearestEdge() {
         let one = SplitLayout(window(1))
         func region(_ x: CGFloat, _ y: CGFloat) -> CGRect? {

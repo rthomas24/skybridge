@@ -43,6 +43,10 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
     var windows: [Window] = []
     var order: [UInt32] = [] { didSet { if listed != nil, order != oldValue { late.append(order) } } }
     var isTrusted = true
+    var pointerIsDown = false
+    /// Windows that the list still has in an old place.
+    var trailing: [UInt32: CGRect] = [:]
+    var pointer: CGPoint?
     var frontPID: Int32?
     var isOnActiveSpace = true
     var backdropID: UInt32 { Self.backdrop }
@@ -87,7 +91,7 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
     func rows() -> [SiloRow] {
         (listed ?? order).map { id in
             SiloRow(binding: windows.first { $0.binding.windowID == id }?.binding
-                ?? WindowBinding(processID: 1, windowID: id))
+                ?? WindowBinding(processID: 1, windowID: id), frame: trailing[id] ?? windows.first { $0.binding.windowID == id }?.rect)
         }
     }
     func resolve(_ source: Source, avoiding: [any SiloHandle]) throws -> any SiloHandle {
@@ -420,6 +424,143 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         desktop.front(windows[0])
         silo.check()
         #expect(silo.current == windows[0].binding && silo.showsSplit && frames(windows) == before)
+    }
+
+    /// Drags a window by its title bar, as the person does: the app moves, nothing else.
+    private func pull(_ desktop: FakeDesktop, _ silo: Silo, _ window: FakeDesktop.Window, to x: CGFloat, _ y: CGFloat, steps: Int = 10) {
+        let from = window.rect.origin
+        desktop.pointerIsDown = true
+        for step in 1...steps {
+            let part = CGFloat(step) / CGFloat(steps)
+            window.rect.origin = CGPoint(x: from.x + (x - from.x) * part, y: from.y + (y - from.y) * part)
+            desktop.pointer = CGPoint(x: window.rect.midX, y: window.rect.minY + 10)
+            let held = window.rect
+            silo.check()
+            // Never taken out of the person's hand.
+            #expect(window.rect == held)
+        }
+    }
+    private func letGo(_ desktop: FakeDesktop, _ silo: Silo) {
+        desktop.pointerIsDown = false
+        for _ in 0..<4 { silo.check() }
+    }
+    private func expectLocked(_ silo: Silo, _ windows: [FakeDesktop.Window]) {
+        for window in windows {
+            #expect(stage.contains(window.rect))
+            #expect(windows.allSatisfy { $0 === window || !$0.rect.intersects(window.rect) })
+        }
+        #expect(windows.map { $0.rect.width * $0.rect.height }.reduce(0, +) > stage.width * stage.height * 0.95)
+    }
+
+    /// Seen live: a window dragged by its title bar stayed lying over its neighbor.
+    @Test func aWindowDraggedOverItsNeighborChangesPlacesWithIt() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11), b = desktop.add(2, 21)
+        let (silo, sources) = start(desktop, [a, b])
+        drop(silo, sources[1], 0.9, 0.5)
+        let left = a.rect, right = b.rect, order = desktop.order
+        // Not far enough to change places: it goes back.
+        pull(desktop, silo, b, to: right.minX - 200, right.minY + 30)
+        #expect(a.rect == left)
+        letGo(desktop, silo)
+        #expect(a.rect == left && b.rect == right)
+        // Far enough: the other one moves aside during the drag, and back again.
+        pull(desktop, silo, b, to: left.minX + 60, left.minY + 40)
+        #expect(a.rect == right)
+        pull(desktop, silo, b, to: right.minX, right.minY)
+        #expect(a.rect == left)
+        pull(desktop, silo, b, to: left.minX + 60, left.minY + 40)
+        letGo(desktop, silo)
+        #expect(a.rect == right && b.rect == left)
+        #expect(desktop.order == order)
+        #expect(silo.end() == nil && a.rect.width == 600 && b.rect.width == 600)
+    }
+
+    /// Pressing the pointer in a window just placed, while the list still has its old place.
+    @Test func aLateWindowListIsNotTakenForADrag() {
+        let desktop = FakeDesktop()
+        let (silo, all, _) = four(desktop)
+        let windows = Array(all.prefix(4)), before = frames(windows)
+        desktop.pointerIsDown = true
+        desktop.pointer = CGPoint(x: before[1].minX - 5, y: before[1].midY)
+        silo.check()
+        desktop.trailing = [21: before[0]]
+        silo.check(); silo.check()
+        desktop.trailing = [:]
+        silo.check()
+        letGo(desktop, silo)
+        #expect(frames(windows) == before)
+    }
+
+    @Test func windowsOfThreeAndFourMakeRoomForADraggedOne() {
+        for count in [3, 4] {
+            for index in 0..<count {
+                for (x, y) in [(0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5), (0.3, 0.2), (-0.4, 0.9)] {
+                    let desktop = FakeDesktop()
+                    let (silo, all, _) = four(desktop)
+                    if count == 3 { silo.takeOut(all[3].binding); silo.check() }
+                    let windows = Array(all.prefix(count)), order = desktop.order
+                    pull(desktop, silo, windows[index], to: stage.minX + stage.width * x, stage.minY + stage.height * y)
+                    let others = windows.filter { $0 !== windows[index] }.map(\.rect)
+                    letGo(desktop, silo)
+                    expectLocked(silo, windows)
+                    // Letting go moves only the window that was dragged.
+                    #expect(windows.filter { $0 !== windows[index] }.map(\.rect) == others)
+                    #expect(desktop.order == order && silo.split.count == count)
+                }
+            }
+        }
+    }
+
+    @Test func aQuickDragAndAResizeInASplitLockInToo() {
+        let desktop = FakeDesktop()
+        let (silo, all, _) = four(desktop)
+        let windows = Array(all.prefix(4)), before = frames(windows)
+        // Over before Skybridge looked.
+        windows[1].rect.origin.x -= 300
+        for _ in 0..<4 { silo.check() }
+        #expect(frames(windows) == before)
+        // Pulled larger by an edge, over its neighbor.
+        desktop.pointerIsDown = true
+        desktop.pointer = CGPoint(x: windows[0].rect.maxX, y: windows[0].rect.midY)
+        windows[0].rect.size.width += 200
+        silo.check()
+        #expect(windows[0].rect.width > before[0].width)
+        letGo(desktop, silo)
+        #expect(frames(windows) == before)
+    }
+
+    @Test func aWindowAloneReturnsToItsPlaceButKeepsTheSizeItWasGiven() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11)
+        let (silo, _) = start(desktop, [a])
+        let before = a.rect
+        pull(desktop, silo, a, to: 20, 500)
+        letGo(desktop, silo)
+        #expect(a.rect == before)
+        a.rect.size = CGSize(width: 900, height: 700)
+        let resized = a.rect
+        for _ in 0..<4 { silo.check() }
+        #expect(a.rect == resized)
+        pull(desktop, silo, a, to: 20, 500)
+        letGo(desktop, silo)
+        #expect(a.rect.size == resized.size && abs(a.rect.midX - stage.midX) <= 1 && abs(a.rect.midY - stage.midY) <= 1)
+    }
+
+    /// An app that keeps moving its own window is left alone after a few tries.
+    @Test func aWindowThatMovesItselfIsNotFoughtForEver() {
+        let desktop = FakeDesktop()
+        let (silo, windows, _) = four(desktop)
+        var returned = 0
+        for _ in 0..<60 {
+            if windows[1].rect.minX != 300 { windows[1].rect.origin.x = 300; returned += 1 }
+            silo.check()
+        }
+        #expect(returned <= 5)
+        // Dragging it is a new start.
+        pull(desktop, silo, windows[1], to: 900, 60)
+        letGo(desktop, silo)
+        expectLocked(silo, Array(windows.prefix(4)))
     }
 
     @Test func otherWindowsOfAnAppDoNotComeBetweenTheSplit() {

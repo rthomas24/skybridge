@@ -102,6 +102,52 @@ struct SplitLayout: Equatable {
         return done(next)
     }
 
+    /// The arrangement for a window of the split that is dragged by its own title bar: the
+    /// place nearest to where its centre is now. It keeps its shape and the others move
+    /// aside. Always worked out from the arrangement at the start of the drag, so going back
+    /// brings that back. `present` wins a close call, so nothing jumps back and forth.
+    func moving(_ window: WindowBinding, center: CGPoint, in stage: CGRect,
+                least: [WindowBinding: CGSize] = [:], present: SplitLayout) -> SplitLayout {
+        let hold: CGFloat = 40
+        func distance(_ layout: SplitLayout) -> CGFloat {
+            guard let cell = layout.frames(in: stage, least: least)[window] else { return .infinity }
+            return hypot(cell.midX - center.x, cell.midY - center.y) - (layout == present ? hold : 0)
+        }
+        return arrangements(moving: window).min { distance($0) < distance($1) } ?? self
+    }
+
+    /// This arrangement, and each one that has `window` in another place of the same shape.
+    func arrangements(moving window: WindowBinding) -> [SplitLayout] {
+        guard let own = panes.firstIndex(where: { $0.window == window }) else { return [self] }
+        let cells = panes[own].cells
+        switch cells.count {
+        case 2:
+            // A half goes to the other side, and what is there comes over.
+            let sideways = cells == .left || cells == .right
+            var next = self
+            for index in panes.indices {
+                next.panes[index].cells = sideways ? panes[index].cells.across : panes[index].cells.over
+            }
+            return [self, next]
+        case 1:
+            return [self] + [Cells.topLeft, .topRight, .bottomLeft, .bottomRight].filter { $0 != cells }.compactMap { place in
+                guard let there = panes.firstIndex(where: { $0.cells.isSuperset(of: place) }) else { return nil }
+                var next = self
+                next.panes[own].cells = place
+                if panes[there].cells == place {
+                    next.panes[there].cells = cells
+                } else {
+                    // Into a half: the window there keeps the rest of it, and the one that
+                    // shared a half with the dragged window gets that alone.
+                    next.panes[there].cells.subtract(place)
+                    for index in panes.indices where index != own && index != there { next.panes[index].cells.formUnion(cells) }
+                }
+                return next
+            }
+        default: return [self]
+        }
+    }
+
     /// The next free place, for adding a window without a drag. Nil when all four are taken.
     func adding(_ window: WindowBinding, in stage: CGRect, least: [WindowBinding: CGSize] = [:]) -> SplitDrop? {
         guard !contains(window), count < Self.most else { return nil }

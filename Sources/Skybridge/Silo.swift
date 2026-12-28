@@ -18,6 +18,8 @@ import SwiftUI
 /// One ordinary window on screen, front to back.
 struct SiloRow: Equatable {
     let binding: WindowBinding
+    /// Where the window list has it. Right at once, also while the person drags the window.
+    var frame: CGRect?
     var id: UInt32 { binding.windowID }
 }
 
@@ -46,6 +48,9 @@ protocol SiloSystem: AnyObject {
     var isTrusted: Bool { get }
     var frontPID: Int32? { get }
     func rows() -> [SiloRow]
+    var pointerIsDown: Bool { get }
+    /// In Accessibility coordinates. Nil if it is not known.
+    var pointer: CGPoint? { get }
     func resolve(_ source: Source, avoiding: [any SiloHandle]) throws -> any SiloHandle
 }
 
@@ -168,9 +173,10 @@ final class Silo {
     private struct Staged {
         let handle: any SiloHandle
         let original: CGRect
-        /// The place it was last given: the stage, or its part of a split. From then on the
-        /// window is the person's to move, until it gets another place.
+        /// The place it was last given: the stage, or its part of a split.
         var cell: CGRect?
+        /// Where it came to rest there. Off this, it is locked in again.
+        var rest: CGRect?
         /// The smallest and largest size it was seen to keep to.
         var least = CGSize.zero
         var most = CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
@@ -219,6 +225,17 @@ final class Silo {
     @ObservationIgnored private var order: [UInt32] = []
     @ObservationIgnored private var calm = 0
     private static let calmLooks = 8
+    /// A window that the person drags by its title bar, and the split when that began.
+    private struct Grab { let window: WindowBinding, base: SplitLayout }
+    @ObservationIgnored private var grab: Grab?
+    /// Where windows were at the last look with the pointer down.
+    @ObservationIgnored private var pulled: [WindowBinding: CGRect] = [:]
+    /// Windows seen out of their place, where, and for how many looks they have been there.
+    @ObservationIgnored private var strays: [WindowBinding: (frame: CGRect, looks: Int)] = [:]
+    /// Times a window was locked in again since the pointer was last used. An app that keeps
+    /// moving its window is not fought for ever.
+    @ObservationIgnored private var locks: [WindowBinding: Int] = [:]
+    private static let mostLocks = 3
     @ObservationIgnored private var paused = false
     /// Quick looks left after a change of a split. An app that comes forward brings its other
     /// windows along a moment later, and they should not stay in view.
@@ -269,6 +286,7 @@ final class Silo {
         previousTop = nil
         placing = 0
         message = nil
+        release()
     }
 
     /// Switches to another window without leaving.
@@ -362,7 +380,8 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
     }
 
     /// Moves every window on the stage that does not have its present place yet.
-    private func arrange() {
+    /// All but the one the person holds, if there is one.
+    private func arrange(except held: WindowBinding? = nil) {
         guard showsSplit else {
             if let current, let item = staged[current], item.cell != stage { putOnStage(current) }
             return
@@ -371,7 +390,7 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
         // others make room for it.
         for _ in 0..<2 {
             let least = self.least
-            for (window, cell) in split.frames(in: stage, least: least) where staged[window]?.cell != cell {
+            for (window, cell) in split.frames(in: stage, least: least) where window != held && staged[window]?.cell != cell {
                 put(window, in: cell)
             }
             if self.least == least { break }
@@ -380,10 +399,11 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
 
     private var least: [WindowBinding: CGSize] { staged.mapValues(\.least) }
 
-    private func putOnStage(_ window: WindowBinding) {
+    private func putOnStage(_ window: WindowBinding, size: CGSize? = nil) {
         guard let item = staged[window] else { return }
+        defer { staged[window]?.rest = item.handle.frame }
         staged[window]?.cell = stage
-        let target = SiloLayout.place(item.original.size, on: stage)
+        let target = SiloLayout.place(size ?? item.original.size, on: stage)
         item.handle.place(target)
         // An app may keep a larger size or snap to its own steps. Centre what it chose.
         if let actual = item.handle.frame, actual.size != target.size {
@@ -394,6 +414,7 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
     /// Fills its part of the split, as far as the window allows.
     private func put(_ window: WindowBinding, in cell: CGRect) {
         guard let item = staged[window] else { return }
+        defer { staged[window]?.rest = item.handle.frame }
         staged[window]?.cell = cell
         let size = CGSize(width: max(item.least.width, min(item.most.width, cell.width)),
                           height: max(item.least.height, min(item.most.height, cell.height)))
@@ -426,6 +447,79 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
             guard let least = staged[window]?.least else { return false }
             return least.width > cell.width + 1 || least.height > cell.height + 1
         }
+    }
+
+    // MARK: Windows moved by the person
+
+    private func release() { grab = nil; pulled = [:]; strays = [:]; locks = [:] }
+
+    /// True while something is out of place, which is worth looking at more often.
+    private var moving: Bool { grab != nil || !strays.isEmpty || !pulled.isEmpty }
+
+    /// Keeps the windows in their places. While one of a split is dragged the others move
+    /// aside for it, and when it is let go it locks in. Changes no window's order.
+    private func keepPlaces(_ rows: [SiloRow]) {
+        // A card on its way from the switcher moves no window.
+        guard drag == nil else { return }
+        let panes = layout.windows
+        if let held = grab?.window, !panes.contains(held) { grab = nil }
+        strays = strays.filter { panes.contains($0.key) }
+        let frames = Dictionary(rows.compactMap { row in row.frame.map { (row.binding, $0) } }, uniquingKeysWith: { first, _ in first })
+        guard system.pointerIsDown else { pulled = [:]; return settle(panes, frames) }
+        strays = [:]
+        locks = [:]
+        if grab == nil, let pointer = system.pointer {
+            // Moved without another size: a drag of an edge is not a drag of the window. Seen on
+            // its way twice: a list that trails a window just placed shows its old place once.
+            grab = panes.first { window in
+                guard let frame = frames[window], let rest = staged[window]?.rest, frame.insetBy(dx: -40, dy: -40).contains(pointer) else { return false }
+                guard Self.moved(frame, from: rest, by: 4), Self.sameSize(frame, rest), let last = pulled[window] else { return false }
+                return Self.moved(last, from: rest, by: 0) && Self.moved(last, from: frame, by: 0)
+            }.map { Grab(window: $0, base: split) }
+            pulled = frames
+        }
+        guard let grab, showsSplit, let frame = frames[grab.window] else { return }
+        let next = grab.base.moving(grab.window, center: CGPoint(x: frame.midX, y: frame.midY), in: stage, least: least, present: split)
+        guard next != split else { return }
+        split = next
+        arrange(except: grab.window)
+    }
+
+    /// The pointer is up. Locks in what is out of place once it has stopped moving.
+    private func settle(_ panes: [WindowBinding], _ frames: [WindowBinding: CGRect]) {
+        for window in panes {
+            guard let frame = frames[window], let rest = staged[window]?.rest else { continue }
+            let held = grab?.window == window
+            guard held || Self.moved(frame, from: rest, by: 1) || !Self.sameSize(frame, rest) else { strays[window] = nil; continue }
+            let looks = strays[window].map { TileGrid.matches($0.frame, frame) ? $0.looks + 1 : 1 } ?? 1
+            strays[window] = (frame, looks)
+            guard looks >= 2 else { continue }
+            strays[window] = nil
+            if held { grab = nil }
+            // The list can trail a window that Skybridge has just placed.
+            guard let real = staged[window]?.handle.frame else { continue }
+            let resized = !Self.sameSize(real, rest)
+            guard held || resized || Self.moved(real, from: rest, by: 1) else { continue }
+            // Alone on the stage a window may have any size the person gives it.
+            guard locks[window, default: 0] < Self.mostLocks, showsSplit || held || !resized else {
+                staged[window]?.rest = real
+                continue
+            }
+            locks[window, default: 0] += 1
+            if showsSplit {
+                staged[window]?.cell = nil
+                arrange()
+            } else {
+                putOnStage(window, size: real.size)
+            }
+        }
+    }
+
+    private static func moved(_ frame: CGRect, from rest: CGRect, by points: CGFloat) -> Bool {
+        abs(frame.minX - rest.minX) > points || abs(frame.minY - rest.minY) > points
+    }
+    private static func sameSize(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
     }
 
     // MARK: Splitting
@@ -568,7 +662,8 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
             seen = ids
             placing = Self.placingLooks
         }
-        if placing > 0, let current {
+        keepPlaces(rows)
+        if placing > 0, grab == nil, let current {
             placing -= 1
             for window in layout.windows where isBackInPlace(window) {
                 if showsSplit, let cell = staged[window]?.cell { put(window, in: cell) } else { putOnStage(current) }
@@ -619,7 +714,7 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
         watcher = Task { [weak self] in
             while !Task.isCancelled {
                 // Look quickly while an app is still coming forward.
-                try? await Task.sleep(for: .milliseconds(self?.settled == false || (self?.brisk ?? 0) > 0 ? 40 : 200))
+                try? await Task.sleep(for: .milliseconds(self?.settled == false || (self?.brisk ?? 0) > 0 || self?.moving == true ? 40 : 200))
                 guard !Task.isCancelled, let self else { return }
                 if self.brisk > 0 { self.brisk -= 1 }
                 self.check()
@@ -637,6 +732,7 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
     @discardableResult func end() -> String? {
         guard active || !staged.isEmpty else { return nil }
         active = false
+        release()
         watcher?.cancel()
         watcher = nil
         if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
@@ -669,6 +765,7 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
 final class LiveSiloSystem: SiloSystem {
     var isTrusted: Bool { AXIsProcessTrusted() }
     var frontPID: Int32? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    var pointer: CGPoint? { CGEvent(source: nil)?.location }
 
     func rows() -> [SiloRow] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
@@ -677,7 +774,7 @@ final class LiveSiloSystem: SiloSystem {
             guard item[kCGWindowLayer as String] as? Int == 0,
                   let rect = Self.bounds(item), rect.width >= 100, rect.height >= 60,
                   let binding = Self.binding(item) else { return nil }
-            return SiloRow(binding: binding)
+            return SiloRow(binding: binding, frame: rect)
         }
     }
 
