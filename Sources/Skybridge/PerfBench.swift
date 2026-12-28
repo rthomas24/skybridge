@@ -107,8 +107,10 @@ final class PerfBench {
         }
         let targets = fixtures()
         try? await Task.sleep(for: .seconds(2))
+        let quick = ProcessInfo.processInfo.environment["SKYBRIDGE_BENCH_QUICK"] == "1"
 
         // Idle: the grid just sits there showing live previews.
+        if !quick {
         samples["draw.latency"] = []
         let before = drawnFrames, cpu = Self.cpuSeconds(), idleStart = Self.now
         lastTick = Self.now
@@ -120,6 +122,7 @@ final class PerfBench {
         let fastest = targets.map { (drawnFrames[$0.id] ?? 0) - (before[$0.id] ?? 0) }.max() ?? 0
         record("idle.drawnFramesPerSecond", Double(fastest) / idle / 1000)
         samples["idle.previews"] = [Double(lastDrawn.count)]
+        }
 
         write(phase: "idle")
         // Grid: click a preview, wait for the real window, come back.
@@ -133,11 +136,18 @@ final class PerfBench {
                 post(.back)
                 let own = ProcessInfo.processInfo.processIdentifier
                 if let done = await Self.front(timeout: 3, { $0.pid == own }) { record("back.visible", done - start) }
-                else { count("back.timeout") }
+                else {
+                    count("back.timeout")
+                    let front = Self.frontWindow()
+                    count("back.timeout.front." + (front?.pid == binding.processID
+                        ? (front?.id == binding.windowID ? "sameWindow" : "sameApp") : "otherApp")
+                        + (NSApp.isActive ? ".active" : ".inactive"))
+                }
             }
         }
 
         write(phase: "grid")
+        if quick { return finish(error: nil) }
         // Inside Skybridge: hop between windows from the switcher, without going back.
         await settle()
         if DesktopSession.shared.silo.isTrusted, let first = targets.first, let binding = store.source(first.id)?.binding {

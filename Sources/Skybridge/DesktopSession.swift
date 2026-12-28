@@ -142,10 +142,12 @@ final class DesktopSession {
             }
         }
         // Activation takes macOS a moment. Put the grid on top now instead of after it.
+        if ProcessInfo.processInfo.environment["SKYBRIDGE_BENCH_OLDSHOW"] != "1" {
         PerfBench.time("show.order") {
             if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
             window.orderFrontRegardless()
         }
+        } else if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
         PerfBench.time("show.activate") {
             NSApp.activate()
             NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]

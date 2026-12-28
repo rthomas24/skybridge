@@ -41,7 +41,7 @@ RESULT="$OUT/$LABEL.json"
 rm -f "$RESULT"
 open -n "$OUT/Bench Fixtures.app" --args --fast
 sleep 2
-open -n "$OUT/Skybridge.app" --env SKYBRIDGE_BENCH="$RESULT" --env SKYBRIDGE_BENCH_LAUNCH="$OUT/Bench Fixtures Late.app"
+open -n "$OUT/Skybridge.app" --env SKYBRIDGE_BENCH="$RESULT" --env SKYBRIDGE_BENCH_QUICK="${SKYBRIDGE_BENCH_QUICK:-0}" --env SKYBRIDGE_BENCH_OLDSHOW="${SKYBRIDGE_BENCH_OLDSHOW:-0}" --env SKYBRIDGE_BENCH_LAUNCH="$OUT/Bench Fixtures Late.app"
 sleep 5
 for _ in $(seq 1 300); do pgrep -f "$OUT/Skybridge.app" > /dev/null || break; sleep 1; done
 pkill -f "$OUT/Skybridge.app" && echo "Stopped the test copy after 5 minutes." >&2
