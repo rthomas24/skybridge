@@ -169,6 +169,7 @@ struct AppShelf: View {
                             ForEach(items) { source in
                                 let app = apps.first { $0.processIdentifier == source.binding?.processID }
                                 WindowCard(source: source, icon: app?.icon,
+                                    badge: AppIcons.shared.icon(for: source, policy: store.privacy),
                                     name: WindowLabel.name(for: source, among: sources,
                                                            policy: store.privacy, hidden: store.sourcesHidden),
                                     detail: location(source), map: map,
@@ -205,6 +206,8 @@ struct AppShelf: View {
 private struct WindowCard: View {
     let source: Source
     let icon: NSImage?
+    /// The small icon beside the name.
+    let badge: NSImage?
     let name: String
     let detail: String
     let map: MapModel
@@ -239,6 +242,7 @@ private struct WindowCard: View {
             .accessibilityLabel("Open \(name) in \(source.appName)")
             .help("Open \(name) in its app")
             HStack(spacing: 10) {
+                AppIcon(image: badge, size: 24)
                 Button(action: open) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: name).font(.system(size: 15, weight: .semibold)).lineLimit(1)

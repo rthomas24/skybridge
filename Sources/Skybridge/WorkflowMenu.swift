@@ -190,6 +190,8 @@ private struct WorkspaceForm: View {
                             HStack(alignment: .firstTextBaseline) {
                                 Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
                                     .frame(width: 22, alignment: .trailing)
+                                AppIcon(image: AppIcons.shared.icon(for: source, policy: store.privacy), size: 16)
+                                    .alignmentGuide(.firstTextBaseline) { $0.height * 0.8 }
                                 Text(verbatim: WorkflowLibrary.label(source, in: store))
                                     .fixedSize(horizontal: false, vertical: true)
                             }

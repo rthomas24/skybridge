@@ -133,6 +133,7 @@ struct SourceStack: View {
                 }
                 .padding(.bottom, 24)
                 HStack(spacing: 6) {
+                    AppIcon(image: AppIcons.shared.icon(for: source, policy: store.privacy), size: 16)
                     Text(verbatim: title).font(.system(size: 12, weight: .medium))
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
