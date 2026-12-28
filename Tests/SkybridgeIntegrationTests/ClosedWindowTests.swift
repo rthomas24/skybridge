@@ -117,6 +117,25 @@ private struct NoDiscovery: WindowDiscovering {
         #expect(closed.removeClosed(from: [raw(2, "Blender")], spaceChanged: false) { _ in [] }.count == 1)
     }
 
+    @Test func aDialogIsNotAWindowOfItsOwn() {
+        let parent = raw(1, "Plan"), dialog = raw(2, ""), elsewhere = raw(3, "", x: 5000)
+        var dialogs = AttachedDialogs()
+        let left = dialogs.remove(from: [parent, dialog, elsewhere]) { _ in [dialog.bounds] }
+        #expect(left.map(\.windowID) == [1, 3])
+        // Known from then on, without asking again.
+        #expect(dialogs.remove(from: [parent, dialog]) { _ in nil }.map(\.windowID) == [1])
+    }
+
+    @Test func anUntitledWindowThatIsNotADialogStays() {
+        let list = [raw(1, "Plan"), raw(2, "")]
+        var dialogs = AttachedDialogs(), asked = 0
+        for _ in 0..<6 {
+            #expect(dialogs.remove(from: list) { _ in asked += 1; return [] }.count == 2)
+        }
+        #expect(asked == AttachedDialogs.tries)
+        #expect(dialogs.remove(from: [raw(1, "Plan"), raw(4, "Notes")]) { _ in [self.raw(4, "").bounds] }.count == 2)
+    }
+
     /// Set SKYBRIDGE_LIVE_CLOSE to a window ID that something else closes while this runs.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SKYBRIDGE_LIVE_CLOSE"] != nil))
     func aRealWindowLeavesTheListWhenItCloses() async throws {

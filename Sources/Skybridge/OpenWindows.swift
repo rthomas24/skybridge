@@ -49,9 +49,41 @@ struct ClosedWindows {
         return list.filter { !closed.contains($0.windowID) }
     }
 
-    private static func matches(_ a: CGRect, _ b: CGRect) -> Bool {
+    static func matches(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 2 && abs(a.minY - b.minY) <= 2
             && abs(a.width - b.width) <= 2 && abs(a.height - b.height) <= 2
+    }
+}
+
+/// Leaves out dialogs that belong to a window, such as Page Setup. macOS lists each one as
+/// a window without a title, but it is part of the window it is attached to, whose preview
+/// already shows it. Only an app's own answer counts: an untitled window is not enough.
+struct AttachedDialogs {
+    /// An app can take a moment to report a new dialog, so ask about a window this often.
+    static let tries = 3
+    private var dialogs: Set<UInt32> = []
+    private var asked: [UInt32: Int] = [:]
+
+    /// `sheets` gives the places of the dialogs an app reports, or nil if it did not answer.
+    mutating func remove(from list: [RawWindowInfo], sheets: (Int32) -> [CGRect]?) -> [RawWindowInfo] {
+        let ids = Set(list.map(\.windowID))
+        dialogs.formIntersection(ids)
+        asked = asked.filter { ids.contains($0.key) }
+        for window in list where Self.mayBeDialog(window, in: list) && !dialogs.contains(window.windowID)
+            && asked[window.windowID, default: 0] < Self.tries {
+            asked[window.windowID, default: 0] += 1
+            if sheets(window.processID)?.contains(where: { ClosedWindows.matches($0, window.bounds) }) == true {
+                dialogs.insert(window.windowID)
+            }
+        }
+        return list.filter { !dialogs.contains($0.windowID) }
+    }
+
+    private static func mayBeDialog(_ window: RawWindowInfo, in list: [RawWindowInfo]) -> Bool {
+        window.isOnScreen && window.title?.isEmpty != false && list.contains {
+            $0.processID == window.processID && $0.windowID != window.windowID && $0.isOnScreen
+                && $0.title?.isEmpty == false && $0.bounds.intersects(window.bounds)
+        }
     }
 }
 
@@ -59,6 +91,7 @@ struct ClosedWindows {
 @MainActor
 final class OpenWindowDiscovery: WindowDiscovering {
     private var closed = ClosedWindows()
+    private var dialogs = AttachedDialogs()
     private var spaceChanged = false
     private var observer: NSObjectProtocol?
 
@@ -77,8 +110,8 @@ final class OpenWindowDiscovery: WindowDiscovering {
         }.value
         let moved = spaceChanged
         spaceChanged = false
-        return filter.discoveredWindows(
-            from: closed.removeClosed(from: list, spaceChanged: moved, appWindows: Self.windows))
+        let open = closed.removeClosed(from: list, spaceChanged: moved, appWindows: Self.windows)
+        return filter.discoveredWindows(from: dialogs.remove(from: open, sheets: AttentionReader.sheets))
     }
 
     /// Titles and frames only, and only for an app whose window just left the screen.

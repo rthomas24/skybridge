@@ -153,6 +153,17 @@ actor AttentionReader {
         return (false, nil)
     }
 
+    /// Where an app's attached dialogs are. Nil when it cannot be asked or did not answer.
+    static func sheets(of pid: Int32) -> [CGRect]? {
+        guard AXIsProcessTrusted() else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        guard let windows = copy(app, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+        return windows.flatMap { window in
+            (copy(window, kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(80)
+                .filter { copy($0, kAXRoleAttribute) as? String == kAXSheetRole }.compactMap(frame)
+        }
+    }
+
     private static func near(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 2 && abs(a.minY - b.minY) <= 2
             && abs(a.width - b.width) <= 2 && abs(a.height - b.height) <= 2
