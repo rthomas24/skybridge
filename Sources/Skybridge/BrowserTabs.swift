@@ -66,24 +66,41 @@ final class BrowserTabs {
     /// True when a supported browser is running but Accessibility is not allowed.
     private(set) var needsAccess = false
 
+    @ObservationIgnored private var reading = false
+    /// Goes up when the tabs are cleared, so a reading already under way is thrown away.
+    @ObservationIgnored private var epoch = 0
+
+    /// Browsers can take tens of milliseconds to describe their tab strips, so they are
+    /// asked off the main thread, one reading at a time. `tabs` follows when it is done.
     func refresh(apps: [NSRunningApplication]) {
         let browsers = apps.filter { TabStrip.browsers.contains($0.bundleIdentifier ?? "") }
-        guard !browsers.isEmpty else { update([], needsAccess: false); return }
-        guard AXIsProcessTrusted() else { update([], needsAccess: true); return }
+            .map { (pid: $0.processIdentifier, name: $0.localizedName ?? "Browser") }
+        guard !browsers.isEmpty else { epoch += 1; update([], needsAccess: false); return }
+        guard AXIsProcessTrusted() else { epoch += 1; update([], needsAccess: true); return }
+        guard !reading else { return }
+        reading = true
+        let started = epoch
+        Task {
+            let found = await Task.detached(priority: .utility) { Self.read(browsers) }.value
+            reading = false
+            if started == epoch { update(found, needsAccess: false) }
+        }
+    }
+
+    private nonisolated static func read(_ browsers: [(pid: Int32, name: String)]) -> [BrowserTab] {
         var found: [BrowserTab] = []
         for app in browsers {
-            let name = app.localizedName ?? "Browser"
-            for (number, window) in Self.windows(of: app.processIdentifier).enumerated() {
-                for (index, tab) in TabStrip.tabs(in: Self.node(window)).enumerated() {
-                    found.append(BrowserTab(processID: app.processIdentifier, appName: name, window: number,
+            for (number, window) in windows(of: app.pid).enumerated() {
+                for (index, tab) in TabStrip.tabs(in: node(window)).enumerated() {
+                    found.append(BrowserTab(processID: app.pid, appName: app.name, window: number,
                                             index: index, title: tab.title, isSelected: tab.selected))
                 }
             }
         }
-        update(found, needsAccess: false)
+        return found
     }
 
-    func clear() { update([], needsAccess: false) }
+    func clear() { epoch += 1; update([], needsAccess: false) }
 
     private func update(_ next: [BrowserTab], needsAccess access: Bool) {
         if tabs != next { tabs = next }
@@ -113,7 +130,7 @@ final class BrowserTabs {
 
     // MARK: Live tree
 
-    private static func windows(of pid: Int32) -> [AXUIElement] {
+    private nonisolated static func windows(of pid: Int32) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.3)
         return (copy(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).filter {
@@ -121,7 +138,7 @@ final class BrowserTabs {
         }
     }
 
-    private static func node(_ element: AXUIElement) -> TabStripNode {
+    private nonisolated static func node(_ element: AXUIElement) -> TabStripNode {
         let role = string(element, kAXRoleAttribute) ?? ""
         let isTab = role == "AXRadioButton"
         return TabStripNode(
@@ -131,7 +148,7 @@ final class BrowserTabs {
             children: { (copy(element, kAXChildrenAttribute) as? [AXUIElement] ?? []).map(node) })
     }
 
-    private static func tabElements(in window: AXUIElement) -> [AXUIElement]? {
+    private nonisolated static func tabElements(in window: AXUIElement) -> [AXUIElement]? {
         var visited = 0
         func search(_ element: AXUIElement, _ depth: Int) -> [AXUIElement]? {
             visited += 1
@@ -152,12 +169,12 @@ final class BrowserTabs {
         return search(window, 0)
     }
 
-    private static func copy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    private nonisolated static func copy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
     }
 
-    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+    private nonisolated static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         copy(element, attribute) as? String
     }
 }

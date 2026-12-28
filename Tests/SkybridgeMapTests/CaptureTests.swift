@@ -415,6 +415,32 @@ import Testing
 }
 
 @MainActor @Suite struct FrameCacheTests {
+    @Test func aNewFrameRedrawsOnlyItsOwnTile() {
+        let cache = ThumbnailFrameCache()
+        let a = SourceID(), b = SourceID()
+        cache.store(ThumbnailFrame(sourceID: a, image: testImage(), capturedAt: Date()))
+        cache.store(ThumbnailFrame(sourceID: b, image: testImage(), capturedAt: Date()))
+        final class Flag: @unchecked Sendable { var hit = false }
+        func watch(_ id: SourceID) -> Flag {
+            let flag = Flag()
+            withObservationTracking { _ = cache.frame(for: id) } onChange: { flag.hit = true }
+            return flag
+        }
+        let tileA = watch(a), tileB = watch(b), waiting = watch(SourceID())
+        cache.store(ThumbnailFrame(sourceID: a, image: testImage(), capturedAt: Date().addingTimeInterval(1)))
+        #expect(tileA.hit)
+        #expect(!tileB.hit)
+        #expect(!waiting.hit)
+
+        // A tile with no picture yet hears about its first one, and every tile about a purge.
+        let empty = SourceID(), first = watch(empty), held = watch(b)
+        cache.store(ThumbnailFrame(sourceID: empty, image: testImage(), capturedAt: Date()))
+        #expect(first.hit)
+        cache.purge(sourceID: b)
+        #expect(held.hit)
+        #expect(cache.frame(for: b) == nil)
+    }
+
     @Test func keepsOnlyTheNewestFramePerSource() {
         let cache = ThumbnailFrameCache()
         let a = SourceID(), b = SourceID()
@@ -523,13 +549,47 @@ import Testing
         #expect(line(allowed, refusal: nil, freshness: .live, hidden: true) == "Not on screen · pictures hidden")
     }
 
+    @MainActor @Test func aStillFillsTheTileBeforeAnyLiveFrame() async {
+        let h = Harness()
+        h.backend.pickerResult = window(1)
+        await h.model.pickWindow()
+        await h.settle()
+        let source = h.store.sources[0]
+        // The stream has sent nothing, as for a window whose picture is not changing.
+        #expect(h.backend.stillRequests.map(\.sourceID) == [source.id])
+        #expect(h.model.thumbnail(for: source) != nil)
+        #expect(h.model.freshness(for: source, now: Date()) == .live)
+
+        // Like every picture, it goes the moment consent is withdrawn.
+        h.model.revokePixels(for: source.id)
+        await h.settle()
+        #expect(h.model.frames.count == 0)
+    }
+
+    @MainActor @Test func aStillThatArrivesAfterALiveFrameIsDropped() async {
+        let h = Harness()
+        h.backend.pickerResult = window(1)
+        var release: CheckedContinuation<Void, Never>?
+        h.backend.holdStill = { await withCheckedContinuation { release = $0 } }
+        await h.model.pickWindow()
+        await h.settle()
+        let source = h.store.sources[0]
+        let live = Date().addingTimeInterval(-5)
+        h.backend.handlers[source.id]?(.frame(testImage(), capturedAt: live))
+        await h.settle()
+        release?.resume()
+        await h.settle()
+        #expect(h.model.thumbnail(for: source)?.capturedAt == live)
+    }
+
     @MainActor @Test func aMinimisedWindowShowsPausedAndTheAgeOfItsPicture() async {
         let h = Harness()
         h.backend.pickerResult = window(1)
         await h.model.pickWindow()
         await h.settle()
         var source = h.store.sources[0]
-        let captured = Date().addingTimeInterval(-1)
+        // Later than the still taken as the stream started, as a live frame always is.
+        let captured = Date().addingTimeInterval(1)
         h.backend.handlers[source.id]?(.frame(testImage(), capturedAt: captured))
         await h.settle()
         #expect(h.model.freshness(for: source, now: captured.addingTimeInterval(1)) == .live)

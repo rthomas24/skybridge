@@ -240,6 +240,9 @@ final class Attention {
     private var engine = AttentionEngine()
     private(set) var signals: [AttentionSignal] = []
     @ObservationIgnored private var pictures: [String: [UInt8]] = [:]
+    /// When the frame behind each entry of `pictures` was captured.
+    @ObservationIgnored private var sampled: [String: Date] = [:]
+    @ObservationIgnored private var sampling = false
     @ObservationIgnored private var owners: [String: Int32] = [:]
     @ObservationIgnored private var windowOrder: [AttentionReader.Window] = []
     @ObservationIgnored private let reader = AttentionReader()
@@ -279,7 +282,7 @@ final class Attention {
     func acknowledge(key: String) { engine.clear(key); publish() }
     func dismiss(_ signal: AttentionSignal) { engine.dismiss(signal.key); publish() }
     func dismissAll() { engine.dismissAll(); publish() }
-    func clearAll() { engine.clearAll(); pictures = [:]; watch += 1; publish() }
+    func clearAll() { engine.clearAll(); pictures = [:]; sampled = [:]; watch += 1; publish() }
 
     private func publish() {
         let next = engine.signals.enumerated()
@@ -300,6 +303,7 @@ final class Attention {
     func scan(previews: [Source], map: MapModel, tabs: [BrowserTab], apps: [NSRunningApplication], now: Date = .now) {
         let front = front
         var keys = Set<String>()
+        var fresh: [Sampling] = []
 
         // Only the front app's top window is being looked at. Its other windows are not.
         let previewed = Set(previews.compactMap { $0.binding?.windowID })
@@ -316,10 +320,14 @@ final class Attention {
             if map.freshness(for: source, now: now).isPaused {
                 engine.notWatching(key)
                 pictures[key] = nil
-            } else if let frame = map.thumbnail(for: source), let picture = Self.sample(frame.image) {
-                let moved = pictures[key].map { Self.differs($0, picture) } ?? false
-                pictures[key] = picture
-                engine.observe(changed: moved, key: key, app: source.appName, isFront: isFront, now: now)
+            } else if let frame = map.thumbnail(for: source) {
+                if sampled[key] == frame.capturedAt, pictures[key] != nil {
+                    // The same frame as last time cannot have moved.
+                    engine.observe(changed: false, key: key, app: source.appName, isFront: isFront, now: now)
+                } else {
+                    fresh.append(Sampling(key: key, app: source.appName, isFront: isFront,
+                                          image: frame.image, capturedAt: frame.capturedAt))
+                }
             }
         }
         // Two tabs can share a name. They share one key, so they are read as one.
@@ -333,8 +341,38 @@ final class Attention {
         for app in apps { keys.insert(Self.key(app: app.processIdentifier)) }
         engine.keep(only: keys)
         pictures = pictures.filter { keys.contains($0.key) }
+        sampled = sampled.filter { keys.contains($0.key) }
         publish()
+        sample(fresh, now: now)
         read(apps)
+    }
+
+    private struct Sampling: @unchecked Sendable {
+        let key: String, app: String, isFront: Bool
+        let image: CGImage
+        let capturedAt: Date
+    }
+
+    /// Reducing a full-size frame takes a couple of milliseconds, and many windows can
+    /// change in the same second. Only new frames are reduced, off the main thread, one
+    /// batch at a time; a frame that misses a batch is picked up by the next scan.
+    private func sample(_ fresh: [Sampling], now: Date) {
+        guard !fresh.isEmpty, !sampling else { return }
+        sampling = true
+        let started = watch
+        Task {
+            let reduced = await Task.detached(priority: .utility) { fresh.map { Self.sample($0.image) } }.value
+            sampling = false
+            guard started == watch else { return }
+            for (item, picture) in zip(fresh, reduced) {
+                guard let picture else { continue }
+                let moved = pictures[item.key].map { Self.differs($0, picture) } ?? false
+                pictures[item.key] = picture
+                sampled[item.key] = item.capturedAt
+                engine.observe(changed: moved, key: item.key, app: item.app, isFront: item.isFront, now: now)
+            }
+            publish()
+        }
     }
 
     /// Other apps can be slow to answer, so they are asked off the main thread, one
@@ -375,7 +413,7 @@ final class Attention {
 
     /// A 16 × 16 grey thumbnail: enough to tell "still" from "changing", too coarse to
     /// read. It is compared with the next one and then dropped; nothing is stored.
-    static func sample(_ image: CGImage) -> [UInt8]? {
+    nonisolated static func sample(_ image: CGImage) -> [UInt8]? {
         let side = 16
         var pixels = [UInt8](repeating: 0, count: side * side)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
@@ -390,7 +428,7 @@ final class Attention {
     }
 
     /// True when enough of the picture moved to matter. A blinking cursor does not.
-    static func differs(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+    nonisolated static func differs(_ a: [UInt8], _ b: [UInt8]) -> Bool {
         guard a.count == b.count else { return true }
         var moved = 0
         for index in a.indices where abs(Int(a[index]) - Int(b[index])) > 10 { moved += 1 }

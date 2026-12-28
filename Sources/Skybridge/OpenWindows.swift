@@ -70,10 +70,15 @@ final class OpenWindowDiscovery: WindowDiscovering {
 
     func discoverWindows() async throws -> [DiscoveredWindow] {
         let filter = WindowFilter()
-        let list = QuartzWindowListProvider().windowList().filter(filter.accepts)
-        defer { spaceChanged = false }
+        // Reading the list takes several milliseconds with many windows open. Do it off
+        // the main thread so the grid never hitches for it.
+        let list = await Task.detached(priority: .userInitiated) {
+            QuartzWindowListProvider().windowList().filter(filter.accepts)
+        }.value
+        let moved = spaceChanged
+        spaceChanged = false
         return filter.discoveredWindows(
-            from: closed.removeClosed(from: list, spaceChanged: spaceChanged, appWindows: Self.windows))
+            from: closed.removeClosed(from: list, spaceChanged: moved, appWindows: Self.windows))
     }
 
     /// Titles and frames only, and only for an app whose window just left the screen.
@@ -97,5 +102,50 @@ final class OpenWindowDiscovery: WindowDiscovering {
             }
             return .init(title: read(window, kAXTitleAttribute) as? String, frame: CGRect(origin: origin, size: size))
         }
+    }
+}
+
+/// Which windows exist and which are on screen, as two sets of window numbers. Reading it
+/// is cheap, so it can be looked at several times a second to notice a window opening,
+/// closing or leaving the screen without waiting for the next full pass.
+struct WindowSignature: Equatable, Sendable {
+    var all: Set<UInt32> = []
+    var onScreen: Set<UInt32> = []
+
+    static func read() -> Self {
+        Self(all: ids([.optionAll, .excludeDesktopElements]),
+             onScreen: ids([.optionOnScreenOnly, .excludeDesktopElements]))
+    }
+
+    /// `CGWindowListCreate` is a public Quartz call that returns only the window numbers,
+    /// which is far cheaper than a dictionary per window. Swift does not import it.
+    private typealias Lister = @convention(c) (UInt32, UInt32) -> Unmanaged<CFArray>?
+    private static let lister: Lister? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreate")
+        .map { unsafeBitCast($0, to: Lister.self) }
+
+    private static func ids(_ options: CGWindowListOption) -> Set<UInt32> {
+        guard let lister, let list = lister(options.rawValue, kCGNullWindowID)?.takeRetainedValue() else {
+            let rows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+            return Set(rows.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value })
+        }
+        var result = Set<UInt32>()
+        for index in 0..<CFArrayGetCount(list) {
+            // The array holds the numbers themselves, not objects.
+            result.insert(UInt32(truncatingIfNeeded: UInt(bitPattern: CFArrayGetValueAtIndex(list, index))))
+        }
+        return result
+    }
+}
+
+/// Remembers the last signature between looks.
+@MainActor
+final class WindowWatch {
+    private var last = WindowSignature()
+
+    /// True when windows opened, closed or changed screens since the last call.
+    func changed() async -> Bool {
+        let now = await Task.detached(priority: .utility) { WindowSignature.read() }.value
+        defer { last = now }
+        return now != last
     }
 }

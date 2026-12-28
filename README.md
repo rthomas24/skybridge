@@ -124,6 +124,11 @@ rebuild. Use a real signing identity to keep them.
   with the same title and place, open on the desktop instead.
 - **Stack** opens the first window and keeps the rest in the floating window.
   Click a preview there to switch, or go back to the grid.
+  With Accessibility it has its own section on the right: windows that reach into it
+  are moved left, and narrowed only if they are too wide, then put back when you turn
+  Stack off. Drag its left edge to change the width. A window that cannot get narrow
+  enough stays partly behind it, and full screen Spaces and other displays are not
+  affected.
   It hides while you are in Skybridge and comes back when you go to another app,
   until you choose **Turn off Stack** or leave Skybridge.
 - **Tabs** appear as a row of buttons above the toolbar and as a list in Stack

@@ -23,6 +23,7 @@ struct RootView: View {
     @State private var skippedSetup = false
     /// True for the first moments after launch, before the window list has been read.
     @State private var starting = true
+    @State private var watch = WindowWatch()
     private var needsSetup: Bool {
         !access.screenRecording && !skippedSetup && shared.isEmpty
     }
@@ -116,6 +117,20 @@ struct RootView: View {
             if session.presenting { stacked = false }
             Task { await autoPreview() }
         }
+        .task { await PerfBench.shared?.run(store: store, map: map) }
+        .onReceive(NotificationCenter.default.publisher(for: PerfBench.request)) { note in
+            PerfBench.shared?.received()
+            switch note.object as? PerfBench.Request {
+            case .open(let id, let stack)?:
+                stacked = stack
+                if let source = store.source(id) { openWindow(source) }
+            case .back?:
+                opening = nil
+                stacked = false
+                session.show()
+            case nil: break
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             returnToStack()
         }
@@ -125,7 +140,10 @@ struct RootView: View {
         .onChange(of: showPermissions) { access = DesktopAccess.check() }
         .task(id: live.map(\.binding)) {
             while !Task.isCancelled {
-                if !live.isEmpty { outlines = OutlineMap.read(live) }
+                if !live.isEmpty {
+                    let next = PerfBench.time("outlines") { OutlineMap.read(live) }
+                    if next != outlines { outlines = next }
+                }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -134,7 +152,9 @@ struct RootView: View {
             // away. What was raised before a break is still there after it.
             while !Task.isCancelled {
                 if !session.screenAway, !map.capture.isStopped {
-                    Attention.shared.scan(previews: shared, map: map, tabs: BrowserTabs.shared.tabs, apps: apps)
+                    PerfBench.time("attention") {
+                        Attention.shared.scan(previews: shared, map: map, tabs: BrowserTabs.shared.tabs, apps: apps)
+                    }
                 } else if !Attention.shared.signals.isEmpty, map.capture.isStopped {
                     Attention.shared.clearAll()
                 }
@@ -144,6 +164,7 @@ struct RootView: View {
         .task {
             map.capture.settings = ThumbnailSettings(maxPixelSize: CGSize(width: 1280, height: 800), framesPerSecond: 4)
             var tick = 0
+            var windowsChanged = false
             while !Task.isCancelled {
                 // Notice a new grant quickly; list windows at the slower rate.
                 DesktopAccessGuide.shared.refresh()
@@ -157,23 +178,36 @@ struct RootView: View {
                     access = current
                 }
                 defer { tick += 1 }
-                guard tick % 2 == 0 || session.stackView != nil || session.silo.active || (current.screenRecording && shared.isEmpty && !auto.paused) else {
-                    try? await Task.sleep(for: .seconds(2))
+                guard tick % 2 == 0 || windowsChanged || session.stackView != nil || session.silo.active || (current.screenRecording && shared.isEmpty && !auto.paused) else {
+                    windowsChanged = await idle()
                     continue
                 }
                 apps = NSWorkspace.shared.runningApplications.filter {
                     $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier &&
                         !store.privacy.isExcluded(bundleID: $0.bundleIdentifier)
                 }.sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
-                if !picking { await map.refresh() }
+                if !picking { await PerfBench.time("refresh") { await map.refresh() } }
                 // Tab titles are read only while Skybridge is in use, never while away.
                 if session.screenAway || NSApp.isHidden { BrowserTabs.shared.clear() }
-                else { BrowserTabs.shared.refresh(apps: apps) }
+                else { PerfBench.time("tabs") { BrowserTabs.shared.refresh(apps: apps) } }
                 await autoPreview()
                 if tick >= 2 || !live.isEmpty { starting = false }
-                try? await Task.sleep(for: .seconds(2))
+                windowsChanged = await idle()
             }
         }
+    }
+
+    /// The wait between passes: two seconds, cut short the moment a window opens, closes or
+    /// leaves the screen, so the grid follows the desktop without a visible delay.
+    private func idle() async -> Bool {
+        for _ in 0..<8 {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return false }
+            guard session.presenting || session.stackView != nil || session.silo.active,
+                  !NSApp.isHidden, !session.screenAway, !picking else { continue }
+            if await watch.changed() { return true }
+        }
+        return false
     }
 
     /// Previews are on by default: every eligible window joins without a click once
@@ -245,12 +279,14 @@ struct RootView: View {
         Attention.shared.acknowledge(source)
         if session.silo.active {
             session.silo.select(current)
+            PerfBench.shared?.opened(session.silo.current == binding.window ? .inFront : .unconfirmed)
             return
         }
         var refusal: String?
         if !stacked, session.silo.isTrusted {
             do {
                 try work(on: current)
+                PerfBench.shared?.opened(.inFront)
                 return
             } catch {
                 // Open it on the desktop as before, and say why.
@@ -261,10 +297,18 @@ struct RootView: View {
         opening = request
         let screen = session.window?.screen
         session.leave()
-        if !NSApp.isActive { NSApp.activate() }
+        // With Accessibility, ask the app itself to put this window in front. macOS acts
+        // on that several times faster than on a request to switch apps. The request
+        // below still goes out, and confirms the result either way.
+        let direct = LiveSiloSystem.bringForward(current)
+        if !direct, !NSApp.isActive { NSApp.activate() }
         Task {
-            for _ in 0..<8 where !NSApp.isActive {
-                try? await Task.sleep(for: .milliseconds(30))
+            // Only a request to switch apps needs Skybridge to be the active app first.
+            // With Accessibility the window is brought forward directly.
+            if !direct {
+                for _ in 0..<24 where !NSApp.isActive {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
             }
             guard opening == request else { return }
             let feedback = await map.activate(source.callsign, control: "desktop.open")
@@ -275,6 +319,7 @@ struct RootView: View {
             if !feedback.isConfirmed { await map.refresh() }
             let result = OpenResult(confirmed: feedback.isConfirmed,
                                     stillOpen: store.source(source.id)?.binding == binding)
+            PerfBench.shared?.opened(result)
             guard opening == nil, !NSApp.isHidden else { return }
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == binding.processID
             if front || stacked {

@@ -159,6 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         installStatusItem()
+        // Windows that a crash left beside a Stack that is no longer there.
+        DesktopSession.shared.stackSpace.recover()
+        DesktopSession.shared.confirmStackSpace()
         Updates.shared.start()
 
         // Imagery is cleared whenever the screen locks, the session switches or the Mac sleeps.
@@ -222,9 +225,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         DesktopSession.shared.restore()
         DesktopSession.shared.silo.end()
+        if DesktopSession.shared.stackOn {
+            DesktopSession.shared.stackOn = false
+            // Nothing scheduled runs after this returns, so wait here.
+            for _ in 0..<2 {
+                Thread.sleep(forTimeInterval: 0.2)
+                DesktopSession.shared.stackSpace.confirm()
+            }
+        }
         DesktopSession.shared.leave()
         AppDelegate.store?.stopCaptureAndPurge()
-        try? AppDelegate.store?.save()
+        // A benchmark run leaves the saved workspace as it found it.
+        if PerfBench.shared == nil { try? AppDelegate.store?.save() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

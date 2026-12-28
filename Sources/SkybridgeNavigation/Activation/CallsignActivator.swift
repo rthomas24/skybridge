@@ -10,8 +10,16 @@ import SkybridgeCore
 /// ready for an edit.
 @MainActor
 final class CallsignActivator: WindowActivating {
-    static let verificationAttempts = 16
-    static let verificationInterval: TimeInterval = 0.1
+    /// How long to keep looking for the window in front before calling it unconfirmed.
+    static let verificationBudget: TimeInterval = 1.5
+    /// How often to raise the window again while the app keeps another one in front.
+    static let raiseInterval: TimeInterval = 0.5
+
+    /// The wait before the next look. Most windows arrive within a few hundredths of a
+    /// second, so the first looks come quickly and later ones ease off.
+    static func pause(after elapsed: TimeInterval) -> TimeInterval {
+        elapsed < 0.15 ? 0.01 : elapsed < 0.4 ? 0.025 : 0.1
+    }
 
     private let environment: NavigationEnvironment
     private let privacy: () -> PrivacyPolicy
@@ -56,34 +64,45 @@ final class CallsignActivator: WindowActivating {
         if accessibility && !explicitOpen, let frame = list.targetWindowFrame {
             raised = environment.accessibility.raiseWindow(pid: binding.processID, frame: frame)
         }
+        // For an explicit Open, raise first: the window is then already on top of its
+        // app when the app comes forward, instead of following a moment later.
+        if explicitOpen, environment.accessibility.isTrusted, let frame = list.targetWindowFrame {
+            raised = environment.accessibility.raiseWindow(pid: binding.processID, frame: frame)
+        }
         // Raising can itself activate the app. Its subsequent activation request
         // may be declined as redundant. Observe the actual result in either case.
         let accepted = environment.applications.requestActivation(pid: binding.processID)
 
-        var attemptedRaise = false
-        if !accepted, explicitOpen, environment.accessibility.isTrusted, let frame = list.targetWindowFrame {
-            raised = environment.accessibility.raiseWindow(pid: binding.processID, frame: frame)
-            attemptedRaise = true
-        }
         var appInFront = false
-        for attempt in 0..<Self.verificationAttempts {
-            if attempt > 0 { await environment.sleep(Self.verificationInterval) }
+        var elapsed: TimeInterval = 0
+        var raisedInFront: TimeInterval?
+        var first = true
+        while true {
+            if !first {
+                let pause = Self.pause(after: elapsed)
+                guard elapsed + pause <= Self.verificationBudget + 0.0001 else { break }
+                await environment.sleep(pause)
+                elapsed += pause
+            }
+            first = false
             guard !Task.isCancelled else { return .requestedUnconfirmed }
             list = environment.windowList.reading(for: binding)
             guard list.targetProcessRunning, list.targetWindowExists else { return .sourceUnavailable }
             appInFront = list.frontmostPID == list.targetPID
             guard appInFront else { continue }
             if explicitOpen, environment.accessibility.isTrusted, let frame = list.targetWindowFrame {
-                // Activating the app can bring its previous key window back over
-                // an earlier raise. Raise after activation, verify identity, and raise
-                // again every half second in case the app put its own window back.
-                if !attemptedRaise || (attempt > 0 && attempt % 5 == 0
-                    && !environment.accessibility.focusedWindowMatches(pid: binding.processID, frame: frame)) {
-                    attemptedRaise = true
-                    raised = environment.accessibility.raiseWindow(pid: binding.processID, frame: frame)
-                }
                 if environment.accessibility.focusedWindowMatches(pid: binding.processID, frame: frame) {
                     return .activated
+                }
+                // Activating the app can bring its previous key window back over the
+                // earlier raise. Raise again at once, then every half second in case the
+                // app keeps putting its own window back.
+                if raisedInFront.map({ elapsed - $0 >= Self.raiseInterval }) ?? true {
+                    raisedInFront = elapsed
+                    raised = environment.accessibility.raiseWindow(pid: binding.processID, frame: frame)
+                    if environment.accessibility.focusedWindowMatches(pid: binding.processID, frame: frame) {
+                        return .activated
+                    }
                 }
             } else if accessibility {
                 if windowHasFocus(binding: binding, list: list) { return .activated }

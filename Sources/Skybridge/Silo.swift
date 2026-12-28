@@ -159,11 +159,11 @@ final class Silo {
     /// matched with certainty.
     func enter(_ source: Source, on screen: NSScreen, visible: CGRect, surface: any SiloSurface,
                members: @escaping () -> [Source]) throws {
-        let handle = try handle(for: source)
+        let handle = try PerfBench.time("silo.resolve") { try self.handle(for: source) }
         let primary = NSScreen.screens.first?.frame.height ?? screen.frame.height
         begin(stage: SiloLayout.stage(in: visible, primaryHeight: primary),
               surface: surface, members: members)
-        surface.open(on: screen, visible: visible)
+        PerfBench.time("silo.surface") { surface.open(on: screen, visible: visible) }
         present(source, handle)
         watch()
     }
@@ -186,7 +186,7 @@ final class Silo {
     func select(_ source: Source) {
         guard active else { return }
         do {
-            present(source, try handle(for: source))
+            present(source, try PerfBench.time("silo.resolve") { try self.handle(for: source) })
             // Start looking again now rather than at the end of a slow pause.
             if watcher != nil { watch() }
         } catch {
@@ -213,15 +213,17 @@ final class Silo {
         message = nil
         if staged[binding] == nil, let original = handle.frame {
             staged[binding] = Staged(handle: handle, original: original)
-            putOnStage(handle, original)
+            PerfBench.time("silo.place") { putOnStage(handle, original) }
         }
-        heldBy = isHeld(binding) ? Set(system.rows().map(\.id)) : nil
-        known = Set(system.rows().map(\.id)).subtracting([binding.windowID])
+        // One read of the window order serves both.
+        let rows = PerfBench.time("silo.rows") { Set(system.rows().map(\.id)) }
+        heldBy = isHeld(binding) ? rows : nil
+        known = rows.subtracting([binding.windowID])
         current = binding
         previousTop = binding
         arriving = Self.patience
-        handle.raise()
-        surface?.cover(below: binding.windowID)
+        PerfBench.time("silo.raise") { handle.raise() }
+        PerfBench.time("silo.cover") { surface?.cover(below: binding.windowID) }
     }
 
     private func putOnStage(_ handle: any SiloHandle, _ original: CGRect) {
@@ -341,19 +343,29 @@ final class LiveSiloSystem: SiloSystem {
     }
 
     func resolve(_ source: Source, avoiding: [any SiloHandle]) throws -> any SiloHandle {
+        try resolve(source, avoiding: avoiding, attempts: 4)
+    }
+
+    /// `attempts` above one waits for a window list that trails a window that just moved.
+    func resolve(_ source: Source, avoiding: [any SiloHandle], attempts: Int) throws -> any SiloHandle {
         guard let binding = source.binding?.window, let app = NSRunningApplication(processIdentifier: binding.processID),
-              app.bundleIdentifier == source.bundleID,
-              let info = Self.info(binding)
+              app.bundleIdentifier == source.bundleID
         else { throw TileFailure("That window is no longer available.") }
+        return try resolve(binding, app: app, name: source.appName, avoiding: avoiding, attempts: attempts)
+    }
+
+    private func resolve(_ binding: WindowBinding, app: NSRunningApplication, name: String,
+                         avoiding: [any SiloHandle], attempts: Int = 4) throws -> any SiloHandle {
+        guard let info = Self.info(binding) else { throw TileFailure("That window is no longer available.") }
         guard info[kCGWindowIsOnscreen as String] as? Bool == true else {
-            throw TileFailure("\(source.appName)’s window is minimized, hidden or on another Space.")
+            throw TileFailure("\(name)’s window is minimized, hidden or on another Space.")
         }
         let application = AXUIElementCreateApplication(binding.processID)
         AXUIElementSetMessagingTimeout(application, 0.5)
         let taken = avoiding.compactMap { ($0 as? LiveSiloHandle)?.element }
         var matches: [AXUIElement] = []
         // The window list can trail a window that has just moved. Look again before giving up.
-        for attempt in 0..<4 where matches.isEmpty {
+        for attempt in 0..<attempts where matches.isEmpty {
             if attempt > 0 { Thread.sleep(forTimeInterval: 0.05) }
             guard let info = Self.info(binding), let rect = Self.bounds(info) else { break }
             matches = (AX.copy(application, kAXWindowsAttribute) as? [AXUIElement] ?? []).filter { element in
@@ -366,14 +378,24 @@ final class LiveSiloSystem: SiloSystem {
         }
         guard matches.count == 1, let element = matches.first else {
             throw TileFailure(matches.isEmpty
-                ? "\(source.appName) did not let Skybridge reach that window."
-                : "\(source.appName) has windows that Skybridge can’t tell apart. Move one of them and try again.")
+                ? "\(name) did not let Skybridge reach that window."
+                : "\(name) has windows that Skybridge can’t tell apart. Move one of them and try again.")
         }
         if AX.copy(element, "AXFullScreen") as? Bool == true {
-            throw TileFailure("\(source.appName) is in full screen. Leave full screen to work on it here.")
+            throw TileFailure("\(name) is in full screen. Leave full screen to work on it here.")
         }
         AXUIElementSetMessagingTimeout(element, 0.5)
         return LiveSiloHandle(app: app, application: application, element: element)
+    }
+
+    /// Raises one window where it is, without staging it. False when Accessibility is off
+    /// or the window cannot be matched with certainty; the caller then asks macOS instead.
+    static func bringForward(_ source: Source) -> Bool {
+        let system = LiveSiloSystem()
+        // The window has not been moved, so one look is enough: a click never waits here.
+        guard system.isTrusted, let handle = try? system.resolve(source, avoiding: [], attempts: 1) else { return false }
+        handle.raise()
+        return true
     }
 
     private static func info(_ binding: WindowBinding) -> [String: Any]? {
@@ -457,6 +479,31 @@ final class LiveSiloHandle: SiloHandle {
             NSApp?.yieldActivation(to: app)
             app.activate()
         }
+    }
+}
+
+// MARK: Beside the Stack
+
+extension LiveSiloSystem: StackSpaceSystem {
+    var pointerIsDown: Bool { NSEvent.pressedMouseButtons != 0 }
+
+    func neighbors() -> [StackNeighbor] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                              kCGNullWindowID) as? [[String: Any]] ?? []
+        let own = ProcessInfo.processInfo.processIdentifier
+        return list.compactMap { item in
+            guard item[kCGWindowLayer as String] as? Int == 0,
+                  (item[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0,
+                  let rect = Self.bounds(item), rect.width >= 100, rect.height >= 60,
+                  let binding = Self.binding(item), binding.processID != own else { return nil }
+            return StackNeighbor(binding: binding, frame: rect)
+        }
+    }
+
+    func handle(for binding: WindowBinding, avoiding: [any SiloHandle]) -> (any SiloHandle)? {
+        guard let app = NSRunningApplication(processIdentifier: binding.processID),
+              app.activationPolicy == .regular else { return nil }
+        return try? resolve(binding, app: app, name: app.localizedName ?? "", avoiding: avoiding)
     }
 }
 

@@ -16,7 +16,8 @@ import SkybridgeCore
         #expect(h.backend.startModes == [.fullMap, .curated])
         let source = try #require(h.store.source(picked))
         _ = try await h.capture.captureStill(of: source)
-        #expect(h.backend.stillModes == [.curated])
+        // Each stream also asks for one still as it starts. The explicit one comes last.
+        #expect(h.backend.stillModes.last == .curated)
         h.backend.broadAccessResult = .denied
         await h.model.enableFullMap()
         await h.settle()

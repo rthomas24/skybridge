@@ -34,6 +34,13 @@ private struct Fixture: View {
                 Divider()
                 HStack {
                     Text("Update \(count)").monospacedDigit().font(.title)
+                    if CommandLine.arguments.contains("--fast") {
+                        // A picture that never stops changing, for timing live previews.
+                        TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+                            Text(String(format: "%.2f", tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 100)))
+                                .monospacedDigit().font(.title)
+                        }
+                    }
                     Spacer()
                     Button(running ? "Pause updates" : "Resume updates") { running.toggle() }
                 }

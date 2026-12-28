@@ -344,6 +344,7 @@ public final class MapCaptureController: CaptureControlling {
                 self.stopCapture(of: sourceID)
                 return
             }
+            self.seed(target, mode: mode, generation: generation, size: settings.maxPixelSize)
             do {
                 try await self.backend.startStream(for: target, mode: mode, settings: settings) {
                     [weak self] event in
@@ -367,6 +368,25 @@ public final class MapCaptureController: CaptureControlling {
             }
         }
         return stream
+    }
+
+    /// A stream sends a frame when the picture changes, so a window that is sitting still
+    /// can leave its tile empty for a long time. One still, asked for as the stream
+    /// starts, fills the tile at once. It is dropped if a live frame got there first or
+    /// if anything about the source changed meanwhile.
+    private func seed(_ target: CaptureTarget, mode: CaptureMode, generation: Int, size: CGSize) {
+        let sourceID = target.sourceID
+        Task { @MainActor [weak self] in
+            guard let self,
+                  let image = try? await self.backend.captureStill(of: target, mode: mode, maxPixelSize: size),
+                  self.generations[sourceID] == generation, self.lastSignals[sourceID] == nil,
+                  let continuation = self.continuations[sourceID],
+                  let source = self.currentSource(sourceID), self.refusal(for: source) == nil
+            else { return }
+            let at = self.now()
+            self.lastSignals[sourceID] = at
+            continuation.yield(ThumbnailFrame(sourceID: sourceID, image: image, capturedAt: at))
+        }
     }
 
     public func captureStill(of source: Source) async throws -> ThumbnailFrame {

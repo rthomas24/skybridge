@@ -270,6 +270,29 @@ import Testing
         }
     }
 
+    @Test func aWindowThatArrivesQuicklyIsConfirmedQuickly() async {
+        let rig = Rig()
+        rig.desktop.trusted = true
+        rig.desktop.activationBehaviour = .refuses
+        let start = rig.desktop.clock
+        rig.desktop.settleAfter = start.addingTimeInterval(0.04)
+        let result = await rig.store.perform(.go(rig.source.callsign), origin: .chrome(control: "desktop.open"))
+        guard case .done = result else { Issue.record("Missed the activation"); return }
+        // Noticed at the first look after it arrived, not a tenth of a second later.
+        #expect(rig.desktop.clock.timeIntervalSince(start) <= 0.0501)
+    }
+
+    @Test func aWindowThatNeverArrivesIsGivenUpOnAfterTheSameWaitAsBefore() async {
+        let rig = Rig()
+        rig.desktop.trusted = true
+        rig.desktop.activationBehaviour = .refuses
+        let start = rig.desktop.clock
+        let result = await rig.store.perform(.go(rig.source.callsign), origin: .chrome(control: "desktop.open"))
+        guard case .needsAttention = result else { Issue.record("Reported a window that never came forward"); return }
+        let waited = rig.desktop.clock.timeIntervalSince(start)
+        #expect(waited > 1.4 && waited <= 1.5001)
+    }
+
     @Test func lateRaiseIsVerifiedEvenIfTheAppDeclinesRedundantActivation() async {
         let rig = Rig()
         rig.desktop.trusted = true
