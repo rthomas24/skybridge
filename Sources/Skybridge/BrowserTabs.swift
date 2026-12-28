@@ -107,24 +107,38 @@ final class BrowserTabs {
         if needsAccess != access { needsAccess = access }
     }
 
+    /// Where a tab is now, given the titles in each window. Browsers list their front
+    /// window first, so a tab's place changes when another window comes forward. A tab that
+    /// is not where it was is found by its title, if only one tab has it.
+    nonisolated static func locate(_ tab: BrowserTab, in titles: [[String]]) -> (window: Int, index: Int)? {
+        func same(_ title: String) -> Bool { title == tab.title || (title.isEmpty && tab.title == "Untitled tab") }
+        if titles.indices.contains(tab.window), titles[tab.window].indices.contains(tab.index),
+           same(titles[tab.window][tab.index]) { return (tab.window, tab.index) }
+        let matches = titles.enumerated().flatMap { window, row in
+            row.indices.filter { same(row[$0]) }.map { (window: window, index: $0) }
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
     /// Selects the tab and brings its window forward. The tab is looked up again and must
     /// still carry the same title, so a strip that changed never opens the wrong page.
     func activate(_ tab: BrowserTab) -> Bool {
         guard AXIsProcessTrusted() else { return false }
         let windows = Self.windows(of: tab.processID)
-        guard windows.indices.contains(tab.window) else { return false }
-        let window = windows[tab.window]
-        guard let strip = Self.tabElements(in: window), strip.indices.contains(tab.index) else { return false }
-        let element = strip[tab.index]
-        let title = (Self.string(element, kAXTitleAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard title == tab.title || (title.isEmpty && tab.title == "Untitled tab") else { return false }
-        guard AXUIElementPerformAction(element, kAXPressAction as CFString) == .success else { return false }
-        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-        if let app = NSRunningApplication(processIdentifier: tab.processID) {
-            // Hand the foreground over explicitly; activation is cooperative.
-            NSApp.yieldActivation(to: app)
-            app.activate()
+        let strips = windows.map { Self.tabElements(in: $0) ?? [] }
+        let titles = strips.map { strip in
+            strip.map { (Self.string($0, kAXTitleAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         }
+        guard let place = Self.locate(tab, in: titles) else { return false }
+        let window = windows[place.window]
+        guard AXUIElementPerformAction(strips[place.window][place.index], kAXPressAction as CFString) == .success
+        else { return false }
+        if (Self.copy(window, kAXMinimizedAttribute) as? NSNumber)?.boolValue == true {
+            AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+        AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        if let app = NSRunningApplication(processIdentifier: tab.processID) { Foreground.bring(app) }
         return true
     }
 

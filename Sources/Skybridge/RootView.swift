@@ -278,6 +278,7 @@ struct RootView: View {
         session.issue = nil
         Attention.shared.acknowledge(source)
         if session.silo.active {
+            opening = nil
             session.silo.select(current)
             PerfBench.shared?.opened(session.silo.current == binding.window ? .inFront : .unconfirmed)
             return
@@ -359,9 +360,7 @@ struct RootView: View {
     private func stepBack(on screen: NSScreen?) {
         guard session.stackOn, !live.isEmpty else { session.offerReturn(on: screen); return }
         stacked = true
-        let system = LiveSiloSystem()
-        session.offerReturn(on: screen, stack: stackPanel(
-            current: sourceOnStage(SiloStep.top(system.rows(), frontPID: system.frontPID))))
+        session.offerReturn(on: screen, stack: stackPanel(current: frontSource()))
     }
 
     /// Going to another app from the grid brings back a Stack that was on. System prompts
@@ -435,17 +434,41 @@ struct RootView: View {
         Attention.shared.acknowledge(tab)
         session.issue = nil
         let screen = session.window?.screen
-        let inStack = session.stackView != nil || session.silo.active
+        let inside = session.silo.active
+        let inStack = session.stackView != nil
         guard BrowserTabs.shared.activate(tab) else {
             session.issue = "Couldn’t switch to that tab. It may have closed or moved."
             BrowserTabs.shared.refresh(apps: apps)
             return
         }
-        if !inStack {
-            session.leave()
-            stepBack(on: screen)
+        // This also calls off a window that is still on its way to the front.
+        let request = UUID()
+        opening = request
+        if !inside && !inStack { session.leave() }
+        Task {
+            let arrived = await Foreground.arrives(
+                wanted: { opening == request && !NSApp.isHidden && (!inside || session.silo.active) },
+                isFront: { NSWorkspace.shared.frontmostApplication?.processIdentifier == tab.processID },
+                again: { NSRunningApplication(processIdentifier: tab.processID).map(Foreground.bring) })
+            BrowserTabs.shared.refresh(apps: apps)
+            guard opening == request else { return }
+            opening = nil
+            guard !NSApp.isHidden else { return }
+            // The switcher follows the front window by itself. The Stack is marked afresh.
+            if inside {
+                guard session.silo.active else { return }
+            } else if inStack, stacked, session.stackView != nil {
+                session.offerReturn(on: screen, stack: stackPanel(current: frontSource()))
+            } else if !inStack {
+                stepBack(on: screen)
+            }
+            if !arrived { session.issue = "The tab is selected, but " + tab.appName + " did not come to the front." }
         }
-        BrowserTabs.shared.refresh(apps: apps)
+    }
+
+    private func frontSource() -> SourceID? {
+        let system = LiveSiloSystem()
+        return sourceOnStage(SiloStep.top(system.rows(), frontPID: system.frontPID))
     }
 
     private func validatedRequest(_ requested: [Source]) -> [Source]? {
