@@ -189,7 +189,7 @@ struct RootView: View {
                 if !picking { await PerfBench.time("refresh") { await map.refresh() } }
                 // Tab titles are read only while Skybridge is in use, never while away.
                 if session.screenAway || NSApp.isHidden { BrowserTabs.shared.clear() }
-                else { PerfBench.time("tabs") { BrowserTabs.shared.refresh(apps: apps) } }
+                else { BrowserTabs.shared.afterReading = readTabIcons; PerfBench.time("tabs") { BrowserTabs.shared.refresh(apps: apps) } }
                 await autoPreview()
                 if tick >= 2 || !live.isEmpty { starting = false }
                 windowsChanged = await idle()
@@ -463,6 +463,31 @@ struct RootView: View {
                 stepBack(on: screen)
             }
             if !arrived { session.issue = "The tab is selected, but " + tab.appName + " did not come to the front." }
+        }
+    }
+
+    /// Websites' icons for the tab lists, cut from pictures of the browser windows shown here.
+    private func readTabIcons() {
+        guard !store.sourcesHidden, !map.capture.isStopped, !session.screenAway else { TabIcons.shared.clear(); return }
+        let browsers = BrowserTabs.shared.strips
+        // Only Chrome's own layout is known.
+        let chrome = Set(apps.filter { $0.bundleIdentifier?.hasPrefix("com.google.Chrome") == true }.map(\.processIdentifier))
+        let strips = browsers.filter { chrome.contains($0.processID) }
+        guard !strips.isEmpty else { return }
+        let tabs = BrowserTabs.shared.tabs
+        let sources = store.sources.filter { $0.binding != nil && store.privacy.mayShowPixels(of: $0) }
+        let capture = map.capture
+        Task {
+            await TabIcons.shared.look(
+                tabs: tabs, strips: strips, sources: sources, windows: LiveSiloSystem().neighbors(),
+                picture: { try? await capture.captureStill(of: $0).image },
+                reread: {
+                    var all: [BrowserTab] = []
+                    for pid in Set(strips.map(\.processID)) {
+                        all += await BrowserTabs.readAgain((pid, tabs.first { $0.processID == pid }?.appName ?? ""))
+                    }
+                    return all
+                })
         }
     }
 

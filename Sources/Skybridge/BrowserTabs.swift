@@ -11,6 +11,8 @@ struct BrowserTab: Identifiable, Equatable {
     let index: Int
     let title: String
     let isSelected: Bool
+    /// Where the tab is, from the upper left corner of its window.
+    var place: CGRect?
     var id: String { "\(processID).\(window).\(index)" }
 }
 
@@ -21,6 +23,7 @@ struct TabStripNode {
     var subrole: String?
     var title: String?
     var selected = false
+    var frame: CGRect?
     var children: () -> [TabStripNode] = { [] }
 }
 
@@ -35,7 +38,7 @@ enum TabStrip {
 
     /// The tabs of one window, in strip order, or none if it has no tab strip. Page
     /// content is never entered: the search stops at the web area.
-    static func tabs(in window: TabStripNode) -> [(title: String, selected: Bool)] {
+    static func tabs(in window: TabStripNode) -> [(title: String, selected: Bool, frame: CGRect?)] {
         var visited = 0
         func search(_ node: TabStripNode, _ depth: Int) -> [TabStripNode]? {
             visited += 1
@@ -51,7 +54,7 @@ enum TabStrip {
         }
         return (search(window, 0) ?? []).map { tab in
             let title = tab.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return (title.isEmpty ? "Untitled tab" : title, tab.selected)
+            return (title.isEmpty ? "Untitled tab" : title, tab.selected, tab.frame)
         }
     }
 }
@@ -65,6 +68,11 @@ final class BrowserTabs {
     private(set) var tabs: [BrowserTab] = []
     /// True when a supported browser is running but Accessibility is not allowed.
     private(set) var needsAccess = false
+
+    /// The windows the tabs were read from.
+    @ObservationIgnored private(set) var strips: [BrowserStrip] = []
+    /// Called when a reading is done.
+    @ObservationIgnored var afterReading: (() -> Void)?
 
     @ObservationIgnored private var reading = false
     /// Goes up when the tabs are cleared, so a reading already under way is thrown away.
@@ -83,24 +91,38 @@ final class BrowserTabs {
         Task {
             let found = await Task.detached(priority: .utility) { Self.read(browsers) }.value
             reading = false
-            if started == epoch { update(found, needsAccess: false) }
+            guard started == epoch else { return }
+            strips = found.strips
+            update(found.tabs, needsAccess: false)
+            afterReading?()
         }
     }
 
-    private nonisolated static func read(_ browsers: [(pid: Int32, name: String)]) -> [BrowserTab] {
+    /// A fresh reading of one browser, without showing it.
+    static func readAgain(_ browser: (pid: Int32, name: String)) async -> [BrowserTab] {
+        await Task.detached(priority: .utility) { read([browser]).tabs }.value
+    }
+
+    private nonisolated static func read(_ browsers: [(pid: Int32, name: String)]) -> (tabs: [BrowserTab], strips: [BrowserStrip]) {
         var found: [BrowserTab] = []
+        var strips: [BrowserStrip] = []
         for app in browsers {
             for (number, window) in windows(of: app.pid).enumerated() {
+                let frame = frame(window)
+                if let frame { strips.append(BrowserStrip(processID: app.pid, window: number, frame: frame)) }
                 for (index, tab) in TabStrip.tabs(in: node(window)).enumerated() {
                     found.append(BrowserTab(processID: app.pid, appName: app.name, window: number,
-                                            index: index, title: tab.title, isSelected: tab.selected))
+                                            index: index, title: tab.title, isSelected: tab.selected,
+                                            place: tab.frame.flatMap { tab in
+                                                frame.map { tab.offsetBy(dx: -$0.minX, dy: -$0.minY) }
+                                            }))
                 }
             }
         }
-        return found
+        return (found, strips)
     }
 
-    func clear() { epoch += 1; update([], needsAccess: false) }
+    func clear() { epoch += 1; strips = []; TabIcons.shared.clear(); update([], needsAccess: false) }
 
     private func update(_ next: [BrowserTab], needsAccess access: Bool) {
         if tabs != next { tabs = next }
@@ -159,6 +181,7 @@ final class BrowserTabs {
             role: role, subrole: string(element, kAXSubroleAttribute),
             title: isTab ? string(element, kAXTitleAttribute) : nil,
             selected: isTab && (copy(element, kAXValueAttribute) as? NSNumber)?.boolValue == true,
+            frame: isTab ? frame(element) : nil,
             children: { (copy(element, kAXChildrenAttribute) as? [AXUIElement] ?? []).map(node) })
     }
 
@@ -186,6 +209,13 @@ final class BrowserTabs {
     private nonisolated static func copy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
+    }
+
+    private nonisolated static func frame(_ element: AXUIElement) -> CGRect? {
+        var rect = CGRect.zero
+        guard let value = copy(element, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID(),
+              AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cgRect, &rect) else { return nil }
+        return rect
     }
 
     private nonisolated static func string(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -226,7 +256,7 @@ struct BrowserTabStrip: View {
     func chip(_ tab: BrowserTab) -> some View {
         Button { open(tab) } label: {
             HStack(spacing: 6) {
-                if let icon = AppIcons.shared.icon(processID: tab.processID, name: tab.appName) {
+                if let icon = TabIcons.shared.icon(for: tab) ?? AppIcons.shared.icon(processID: tab.processID, name: tab.appName) {
                     AppIcon(image: icon, size: 16)
                 } else {
                     Image(systemName: "globe").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 16)

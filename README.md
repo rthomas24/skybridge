@@ -167,6 +167,9 @@ rebuild. Use a real signing identity to keep them.
   title only, with no picture of background tabs. Safari and Firefox are not
   supported, other Chromium browsers are untested, and tabs in minimized windows
   or on other Spaces may be missing.
+  Each shows its website's icon, cut from the picture Skybridge already takes of the
+  Chrome window, so no site is contacted and no browser file is read. A tab shows
+  Chrome's icon when its own cannot be seen, such as when the tab is very narrow.
 - **Workspaces** saves ordered groups for recall. Only the name, the number of
   windows and an identifier are stored. After a restart, select the windows in
   order, open the saved group and choose **Relink**. Relink requires the saved
