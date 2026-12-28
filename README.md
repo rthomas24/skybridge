@@ -44,6 +44,10 @@ fictional stand-in for Chrome. Full-size clips:
   enter, and click it again to go back to your Mac. Right-click for more commands.
 - **Open the real thing.** Previews never take input. Click one, or its **Open**
   button, to bring the real window forward and work there.
+- **Work inside Skybridge.** Click a window in the grid and the real one opens
+  alone on the Skybridge background, with your other windows live in a switcher
+  on the left. Type and click as usual, switch with one click, and choose **Back to
+  grid** to put every window back where it was. Needs Accessibility.
 - **Stack.** Keep the group in a small floating window beside the app you are
   working in. Its previews stay live, and they grow and reflow as you resize it.
 - **Compare and arrange.** Enlarge one preview, drag title bars to swap places, or
@@ -109,6 +113,10 @@ rebuild. Use a real signing identity to keep them.
 - Grid previews are normally capped at the size of the real window. Use the arrows
   on a preview to enlarge it. Escape backs out of an enlarged view or an
   arrangement.
+- **Click a preview** to work in that window inside Skybridge. The app's menus stay
+  in the menu bar, and Command-Tab to another window of the group switches to it.
+  Windows in full screen, minimized or on another Space, and two windows of one app
+  with the same title and place, open on the desktop instead.
 - **Stack** opens the first window and keeps the rest in the floating window.
   Click a preview there to switch, or go back to the grid.
 - **Tabs** appear as a row of buttons above the toolbar and as a list in Stack
