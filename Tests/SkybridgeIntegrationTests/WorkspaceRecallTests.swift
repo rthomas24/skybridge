@@ -26,7 +26,7 @@ import Testing
         let library = WorkflowLibrary(defaults: defaults)
         let old = try #require(library.entries.first)
         #expect(old.id == id && old.count == 4 && library.resolve(old, in: store).isEmpty)
-        #expect(WorkspaceBar.detail(old, open: 0, toOpen: 0) == "choose windows")
+        #expect(WorkspaceBar.detail(old, toOpen: 0) == "choose windows")
         let filled = try #require(library.save(old.name, windows: Array(open.prefix(3)), in: store, replacing: old))
         #expect(filled.id == id && filled.count == 3)
         #expect(library.resolve(filled, in: store).map(\.id) == open.prefix(3).map(\.id))
@@ -65,7 +65,10 @@ import Testing
         #expect(library.resolve(entry, in: store).count == 3)
         store.updateSource(open[2].id) { $0.availability = .disconnected; $0.binding = nil }
         #expect(library.resolve(entry, in: store).map(\.id) == open.prefix(2).map(\.id))
-        #expect(WorkspaceBar.detail(entry, open: 2, toOpen: 0) == "2 of 3")
+        // No number beside the name. The hover text says that one is missing.
+        #expect(WorkspaceBar.detail(entry, toOpen: 0) == nil)
+        #expect(WorkspaceBar.showing(entry, open: 2) == "Show the windows of \(entry.name). 2 of 3 are open.")
+        #expect(WorkspaceBar.showing(entry, open: 3) == "Show the windows of \(entry.name)")
         // The editor lists the minimized window too, or saving would drop it unseen.
         let listed = WorkspaceEditor.candidates(processes: [29], chosen: library.resolve(entry, in: store), in: store)
         #expect(Set(listed.map(\.id)) == Set(open.prefix(2).map(\.id)))
@@ -151,7 +154,7 @@ import Testing
         let first = add("Web", process: 6, window: 60, to: after)
         #expect(library.resolve(entry, in: after).map(\.id) == [first.id, second.id])
         #expect(library.appsToOpen(entry, in: after).map(\.name) == ["Notes"])
-        #expect(WorkspaceBar.detail(entry, open: 2, toOpen: 1) == "opens 1 app")
+        #expect(WorkspaceBar.detail(entry, toOpen: 1) == "opens 1 app")
 
         // Notes comes back as a new process with two windows. Both belong, in Notes's place.
         let notes = [add("Notes", process: 9, window: 90, to: after), add("Notes", process: 9, window: 91, to: after)]

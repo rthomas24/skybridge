@@ -63,7 +63,7 @@ struct WorkspaceBar: View {
             Button("All") { showAll() }
             Divider()
             ForEach(library.entries) { entry in
-                Button(entry.name + " · " + detail(entry)) { open(entry) }
+                Button([entry.name, detail(entry)].compactMap { $0 }.joined(separator: " · ")) { open(entry) }
             }
             Divider()
             Menu("Edit or remove") {
@@ -99,20 +99,26 @@ struct WorkspaceBar: View {
         name.count > 24 ? name.prefix(23) + "…" : name
     }
 
-    private func detail(_ entry: WorkflowLibrary.Entry) -> String {
-        Self.detail(entry, open: library.resolve(entry, in: store).count, toOpen: library.appsToOpen(entry, in: store).count)
+    private func detail(_ entry: WorkflowLibrary.Entry) -> String? {
+        Self.detail(entry, toOpen: library.appsToOpen(entry, in: store).count)
     }
 
-    static func detail(_ entry: WorkflowLibrary.Entry, open: Int, toOpen: Int) -> String {
+    /// Only what a click does besides showing the windows. A bare count beside a name like
+    /// "Workspace 1" reads as part of the name.
+    static func detail(_ entry: WorkflowLibrary.Entry, toOpen: Int) -> String? {
         if entry.windows.isEmpty { return "choose windows" }
-        if toOpen > 0 { return toOpen == 1 ? "opens 1 app" : "opens \(toOpen) apps" }
-        return open < entry.count ? "\(open) of \(entry.count)" : "\(open)"
+        guard toOpen > 0 else { return nil }
+        return toOpen == 1 ? "opens 1 app" : "opens \(toOpen) apps"
+    }
+
+    static func showing(_ entry: WorkflowLibrary.Entry, open: Int) -> String {
+        "Show the windows of \(entry.name)" + (open < entry.count ? ". \(open) of \(entry.count) are open." : "")
     }
 
     private func help(_ entry: WorkflowLibrary.Entry) -> String {
         if entry.windows.isEmpty { return "Choose the windows of \(entry.name) again" }
         let apps = library.appsToOpen(entry, in: store)
-        return apps.isEmpty ? "Show the windows of \(entry.name)"
+        return apps.isEmpty ? Self.showing(entry, open: library.resolve(entry, in: store).count)
             : "Open " + Reopening.list(apps.map(\.name)) + " and show \(entry.name)"
     }
 }
