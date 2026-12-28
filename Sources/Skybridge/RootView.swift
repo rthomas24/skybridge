@@ -90,7 +90,7 @@ struct RootView: View {
                     AppShelf(apps: apps, sources: store.sources, selection: $selection,
                              store: store, map: map, open: openWindow).disabled(busy)
                 } else {
-                    Text("Read-only previews  ·  Click to open the app, or arrange the real windows to work side by side.")
+                    Text("Read-only previews  ·  Click a window to work in it here, or arrange the real windows to work side by side.")
                         .font(.callout).foregroundStyle(.secondary)
                     canvas
                 }
@@ -111,6 +111,8 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             access = DesktopAccess.check()
             session.finishPickerActivation()
+            // Coming back to Skybridge itself, for example with Command-Tab, shows the grid.
+            if session.silo.active && session.silo.settled { session.show() }
             if session.presenting { stacked = false }
             Task { await autoPreview() }
         }
@@ -166,7 +168,7 @@ struct RootView: View {
                     access = current
                 }
                 defer { tick += 1 }
-                guard tick % 2 == 0 || session.stackView != nil || (current.screenRecording && shared.isEmpty && !auto.paused) else {
+                guard tick % 2 == 0 || session.stackView != nil || session.silo.active || (current.screenRecording && shared.isEmpty && !auto.paused) else {
                     try? await Task.sleep(for: .seconds(2))
                     continue
                 }
@@ -189,7 +191,7 @@ struct RootView: View {
     /// Screen Recording is allowed. Never runs while hidden, stopped or mid-pick.
     private func autoPreview() async {
         guard !busy, !picking, !session.arranged, !recalling,
-              session.presenting, session.stackView == nil, !NSApp.isHidden, !session.screenAway,
+              session.presenting || session.silo.active, session.stackView == nil, !NSApp.isHidden, !session.screenAway,
               DesktopAccess.check().screenRecording else { return }
         let additions = auto.additions(in: store.sources, privacy: store.privacy, processes: processes)
         guard !additions.isEmpty else { return }
@@ -197,7 +199,7 @@ struct RootView: View {
         defer { busy = false }
         await map.enableFullMap()
         guard map.capture.mode == .fullMap, !map.capture.isStopped, map.notice == nil,
-              session.presenting, !auto.paused, !session.screenAway else { return }
+              session.presenting || session.silo.active, !auto.paused, !session.screenAway else { return }
         // A window that changed while access was checked simply waits for the next pass.
         let windows = additions.compactMap { then in
             store.source(then.id).flatMap { now in
@@ -252,6 +254,20 @@ struct RootView: View {
         }
         session.issue = nil
         Attention.shared.acknowledge(source)
+        if session.silo.active {
+            session.silo.select(current)
+            return
+        }
+        var refusal: String?
+        if !stacked, session.silo.isTrusted {
+            do {
+                try work(on: current)
+                return
+            } catch {
+                // Open it on the desktop as before, and say why.
+                refusal = error.localizedDescription
+            }
+        }
         let request = UUID()
         opening = request
         let screen = session.window?.screen
@@ -285,7 +301,7 @@ struct RootView: View {
                 session.offerReturn(on: screen, stack: panel)
             }
             switch result {
-            case .inFront: break
+            case .inFront: if let refusal { session.issue = refusal }
             case .closed:
                 if !front && !stacked {
                     session.show()
@@ -299,6 +315,27 @@ struct RootView: View {
                 }
             }
         }
+    }
+
+    /// The grid's way of opening a window: the real one, alone inside Skybridge.
+    private func work(on source: Source) throws {
+        let silo = session.silo
+        let sources = ordered.contains { $0.id == source.id } ? ordered : ordered + [source]
+        let everything = group == nil
+        try session.work(on: source, members: {
+            sources.compactMap { store.source($0.id) }.filter { $0.binding != nil && !store.privacy.isExcluded($0) }
+                + (everything ? shared.filter { new in !sources.contains { $0.id == new.id } } : [])
+        }) {
+            // Read afresh: moving a window to this display changes its binding.
+            SourceStack(store: store, map: map, sources: sources.compactMap { store.source($0.id) },
+                        current: sourceOnStage(silo.current), includesNewWindows: everything,
+                        open: openWindow, openTab: openTab, back: { session.show() })
+        }
+    }
+
+    /// The switcher marks this window. With an empty stage it marks nothing.
+    private func sourceOnStage(_ binding: WindowBinding?) -> SourceID? {
+        binding.flatMap { binding in store.sources.first { $0.binding?.window == binding }?.id }
     }
 
     /// One click selects the tab and brings its window forward. From the grid Skybridge
@@ -329,7 +366,7 @@ struct RootView: View {
         Attention.shared.acknowledge(tab)
         session.issue = nil
         let screen = session.window?.screen
-        let inStack = session.stackView != nil
+        let inStack = session.stackView != nil || session.silo.active
         guard BrowserTabs.shared.activate(tab) else {
             session.issue = "Couldn’t switch to that tab. It may have closed or moved."
             BrowserTabs.shared.refresh(apps: apps)
@@ -458,7 +495,7 @@ struct RootView: View {
             if let source {
                 Button { openWindow(source) } label: {
                     Label("Open", systemImage: "arrow.up.forward.app")
-                }.help("Switch to the real app to interact")
+                }.help("Work in the real window, inside Skybridge")
                 Button { auto.dismiss(source.id); map.revokePixels(for: source.id); session.expanded = nil } label: {
                     Image(systemName: "xmark.circle")
                 }.help("Remove and stop capturing this window")

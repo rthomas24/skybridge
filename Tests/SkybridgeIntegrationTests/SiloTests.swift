@@ -1,0 +1,308 @@
+import AppKit
+import SkybridgeCore
+import SwiftUI
+import Testing
+@testable import Skybridge
+
+/// A small desktop with a real window order, so a test can ask what the person would see.
+@MainActor
+private final class FakeDesktop: SiloSystem, SiloSurface {
+    final class Window: SiloHandle {
+        unowned let desktop: FakeDesktop
+        let binding: WindowBinding
+        var rect: CGRect
+        var minimum = CGSize.zero
+        var gone = false
+        var stuck = false
+        init(_ desktop: FakeDesktop, _ binding: WindowBinding, _ rect: CGRect) {
+            self.desktop = desktop; self.binding = binding; self.rect = rect
+        }
+        var frame: CGRect? { gone ? nil : rect }
+        var isGone: Bool { gone }
+        func place(_ frame: CGRect) {
+            guard !stuck else { return }
+            rect = CGRect(x: frame.minX, y: frame.minY,
+                          width: max(minimum.width, frame.width), height: max(minimum.height, frame.height))
+        }
+        func raise() { desktop.front(self) }
+    }
+
+    static let backdrop: UInt32 = 999
+    var windows: [Window] = []
+    var order: [UInt32] = []
+    var isTrusted = true
+    var frontPID: Int32?
+    var isOnActiveSpace = true
+    var backdropID: UInt32 { Self.backdrop }
+    var refuses: Set<UInt32> = []
+    var isClosed = false
+
+    func add(_ pid: Int32, _ id: UInt32, _ rect: CGRect = CGRect(x: 10, y: 40, width: 600, height: 400)) -> Window {
+        let window = Window(self, WindowBinding(processID: pid, windowID: id), rect)
+        windows.append(window)
+        order.insert(id, at: 0)
+        return window
+    }
+    func front(_ window: Window) {
+        order.removeAll { $0 == window.binding.windowID }
+        order.insert(window.binding.windowID, at: 0)
+        frontPID = window.binding.processID
+    }
+    func close(_ window: Window) {
+        window.gone = true
+        order.removeAll { $0 == window.binding.windowID }
+    }
+    /// The windows not hidden behind the backdrop.
+    var showing: [UInt32] { Array(order.prefix { $0 != Self.backdrop }) }
+
+    func rows() -> [SiloRow] {
+        order.map { id in
+            SiloRow(binding: windows.first { $0.binding.windowID == id }?.binding
+                ?? WindowBinding(processID: 1, windowID: id))
+        }
+    }
+    func resolve(_ source: Source, avoiding: [any SiloHandle]) throws -> any SiloHandle {
+        guard let window = windows.first(where: { $0.binding == source.binding?.window }), !window.gone,
+              !refuses.contains(window.binding.windowID) else { throw TileFailure("cannot match") }
+        return window
+    }
+    func open(on screen: NSScreen, visible: CGRect) { coverEverything() }
+    func cover(below window: UInt32) {
+        order.removeAll { $0 == Self.backdrop }
+        order.insert(Self.backdrop, at: order.firstIndex(of: window).map { $0 + 1 } ?? 0)
+    }
+    func coverEverything() {
+        order.removeAll { $0 == Self.backdrop }
+        order.insert(Self.backdrop, at: 0)
+    }
+    func close() { order.removeAll { $0 == Self.backdrop }; isClosed = true }
+}
+
+@MainActor @Suite struct SiloTests {
+    private let stage = CGRect(x: 264, y: 44, width: 1400, height: 900)
+
+    private func source(_ window: FakeDesktop.Window) -> Source {
+        var source = Source(callsign: Callsign("SF")!, alias: "Fixture", kind: .window, appName: "Fixture")
+        // Discovery records the display too, and it changes when a window moves.
+        source.binding = window.binding
+        source.binding?.displayID = 7
+        return source
+    }
+    private func start(_ desktop: FakeDesktop, _ windows: [FakeDesktop.Window]) -> (Silo, [Source]) {
+        let silo = Silo(system: desktop)
+        let sources = windows.map(source)
+        desktop.coverEverything()
+        silo.begin(stage: stage, surface: desktop, members: { sources })
+        silo.select(sources[0])
+        silo.check()
+        return (silo, sources)
+    }
+
+    @Test func onlyTheChosenWindowShowsAndSwitchingReplacesIt() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11), sibling = desktop.add(1, 12), b = desktop.add(2, 21)
+        _ = desktop.add(3, 31)
+        let (silo, sources) = start(desktop, [a, sibling, b])
+        #expect(desktop.showing == [11] && silo.current == a.binding && silo.settled)
+        for (window, item) in zip([sibling, b, a], [sources[1], sources[2], sources[0]]) {
+            silo.select(item)
+            silo.check()
+            #expect(desktop.showing == [window.binding.windowID])
+            #expect(desktop.frontPID == window.binding.processID)
+            #expect(stage.contains(window.rect))
+        }
+    }
+
+    @Test func leavingPutsEveryWindowBackAndRemovesTheBackdrop() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11, CGRect(x: 5, y: 30, width: 1900, height: 1000))
+        let b = desktop.add(2, 21, CGRect(x: -900, y: 80, width: 500, height: 300))
+        let untouched = desktop.add(3, 31)
+        let before = [a.rect, b.rect, untouched.rect]
+        let (silo, sources) = start(desktop, [a, b])
+        #expect(a.rect.width == stage.width)
+        silo.select(sources[1])
+        #expect(b.rect.size == before[1].size)
+        #expect(silo.end() == nil)
+        #expect([a.rect, b.rect, untouched.rect] == before)
+        #expect(!silo.active && desktop.isClosed)
+    }
+
+    @Test func aWindowThatCannotBePutBackIsReportedAndTriedAgain() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11)
+        let original = a.rect
+        let (silo, _) = start(desktop, [a])
+        a.stuck = true
+        #expect(silo.end() != nil)
+        a.stuck = false
+        #expect(silo.end() == nil)
+        #expect(a.rect == original)
+    }
+
+    @Test func dialogsStayOnTheStageButOldWindowsDoNot() {
+        let desktop = FakeDesktop()
+        let sibling = desktop.add(1, 12), a = desktop.add(1, 11)
+        let (silo, _) = start(desktop, [a])
+        let dialog = desktop.add(1, 13)
+        silo.check()
+        #expect(desktop.showing == [13, 11] && silo.current == a.binding)
+        // Clicking back into the document must not hide the dialog.
+        desktop.front(a)
+        silo.check()
+        #expect(desktop.showing == [11, 13])
+        desktop.close(dialog)
+        // The app brings its other window up behind the current one.
+        desktop.front(sibling)
+        desktop.front(a)
+        silo.check()
+        #expect(desktop.showing == [11])
+    }
+
+    @Test func commandTabToAGroupWindowFollowsIt() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11), other = desktop.add(2, 22), b = desktop.add(2, 21)
+        let (silo, _) = start(desktop, [a, b])
+        desktop.front(other)
+        desktop.front(b)
+        silo.check()
+        #expect(silo.current == b.binding && desktop.showing == [21] && stage.contains(b.rect))
+    }
+
+    /// Seen with real windows: right after a switch, the list still had the old window on top.
+    @Test func aLateWindowListDoesNotUndoASwitch() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11), b = desktop.add(1, 12)
+        let (silo, sources) = start(desktop, [a, b])
+        silo.select(sources[1])
+        let real = desktop.order
+        desktop.order = [11, FakeDesktop.backdrop, 12]
+        silo.check()
+        #expect(silo.current == b.binding && !silo.settled)
+        desktop.order = real
+        silo.check()
+        #expect(silo.current == b.binding && silo.settled && desktop.showing == [12])
+        // From here on, the same change is the person's own.
+        desktop.front(a)
+        silo.check()
+        #expect(silo.current == a.binding)
+    }
+
+    @Test func aNewWindowIsNotMovedWhenItJoinsTheGroup() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11)
+        let silo = Silo(system: desktop)
+        var group = [source(a)]
+        silo.begin(stage: stage, surface: desktop, members: { group })
+        silo.select(group[0])
+        silo.check()
+        let fresh = desktop.add(1, 14)
+        let place = fresh.rect
+        silo.check()
+        group.append(source(fresh))
+        silo.check()
+        #expect(silo.current == a.binding && fresh.rect == place && desktop.showing == [14, 11])
+    }
+
+    @Test func closingTheWindowEmptiesTheStageWithoutShowingTheDesktop() {
+        let desktop = FakeDesktop()
+        let b = desktop.add(2, 21), a = desktop.add(1, 11)
+        let (silo, sources) = start(desktop, [a, b])
+        desktop.close(a)
+        silo.check()
+        #expect(silo.current == nil && silo.message != nil && desktop.showing.isEmpty)
+        silo.select(sources[1])
+        silo.check()
+        #expect(desktop.showing == [21] && silo.message == nil && b.binding == silo.current)
+    }
+
+    @Test func anUnmatchedWindowIsNeverMoved() {
+        let desktop = FakeDesktop()
+        let b = desktop.add(2, 21), a = desktop.add(1, 11)
+        let (silo, sources) = start(desktop, [a, b])
+        desktop.refuses = [21]
+        let place = b.rect
+        silo.select(sources[1])
+        silo.check()
+        #expect(b.rect == place && silo.current == nil && silo.message == "cannot match" && desktop.showing.isEmpty)
+    }
+
+    @Test func anotherSpaceIsLeftAlone() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11)
+        let (silo, _) = start(desktop, [a])
+        desktop.isOnActiveSpace = false
+        desktop.order = [31]
+        silo.check()
+        #expect(silo.current == a.binding && desktop.order == [31])
+    }
+
+    @Test func aWindowWithALargeMinimumKeepsItsTitleBarOnTheStage() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11, CGRect(x: 0, y: 30, width: 1900, height: 1000))
+        a.minimum = CGSize(width: 1600, height: 950)
+        _ = start(desktop, [a])
+        #expect(a.rect.origin == stage.origin)
+    }
+
+    @Test func theStageAndTheSwitcherDoNotOverlap() {
+        for visible in [CGRect(x: 0, y: 70, width: 1920, height: 980), CGRect(x: -1440, y: 34, width: 1440, height: 840)] {
+            let rail = SiloLayout.rail(in: visible), stage = SiloLayout.stage(in: visible, primaryHeight: 1080)
+            #expect(rail.maxX < stage.minX && stage.maxX <= visible.maxX)
+            #expect(stage.height == rail.height && stage.minY == 1080 - rail.maxY)
+        }
+    }
+}
+
+/// Real windows, run by hand with SKYBRIDGE_LIVE_SILO=<pid of SkybridgeFixtures>. It takes
+/// over the display for a few seconds and needs Accessibility for the shell that runs it.
+@MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["SKYBRIDGE_LIVE_SILO"] != nil))
+struct SiloLiveTests {
+    @Test func realWindowsAreSiloedSwitchedAndPutBack() async throws {
+        let pid = Int32(ProcessInfo.processInfo.environment["SKYBRIDGE_LIVE_SILO"]!)!
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let system = LiveSiloSystem()
+        let rows = system.rows().filter { $0.binding.processID == pid }
+        try #require(rows.count >= 3)
+        let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        let sources = rows.map { row in
+            var source = Source(callsign: Callsign("SF")!, alias: "Fixture", kind: .window, appName: "Fixtures", bundleID: bundle)
+            source.binding = row.binding
+            return source
+        }
+        let before = try sources.map { try system.resolve($0, avoiding: []).frame }
+        let silo = Silo(system: system)
+        let panels = SiloPanels(silo: silo) { Text("Switcher").frame(maxWidth: .infinity, maxHeight: .infinity) }
+        let screen = try #require(NSScreen.main)
+        try silo.enter(sources[0], on: screen, visible: screen.visibleFrame, surface: panels, members: { sources })
+        for source in sources + sources.reversed() {
+            silo.select(source)
+            let start = ContinuousClock.now
+            var alone = false
+            for _ in 0..<50 where !alone {
+                try await Task.sleep(for: .milliseconds(20))
+                let now = system.rows()
+                alone = now.first?.binding == source.binding && now.dropFirst().first?.id == panels.backdropID
+                    && system.frontPID == pid
+            }
+            print("alone after", start.duration(to: .now))
+            if !alone {
+                print("wanted", source.binding!.windowID, "on stage", silo.current?.windowID ?? 0, "backdrop", panels.backdropID,
+                      "front", NSWorkspace.shared.frontmostApplication?.localizedName ?? "none", "app", pid,
+                      system.rows().prefix(6).map { "\($0.binding.processID):\($0.id)" })
+            }
+            #expect(alone && silo.current == source.binding)
+        }
+        if let shot = ProcessInfo.processInfo.environment["SKYBRIDGE_LIVE_SHOT"] {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            task.arguments = ["-x", shot]
+            try task.run()
+            task.waitUntilExit()
+        }
+        #expect(silo.end() == nil)
+        let after = try sources.map { try system.resolve($0, avoiding: []).frame }
+        #expect(before == after)
+    }
+}

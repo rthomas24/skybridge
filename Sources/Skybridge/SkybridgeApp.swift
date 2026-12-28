@@ -212,11 +212,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        if NSApp.isActive && DesktopSession.shared.presenting && !DesktopSession.shared.arranged { DesktopSession.shared.show() }
+        DesktopSession.shared.screensChanged()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         DesktopSession.shared.restore()
+        DesktopSession.shared.silo.end()
         DesktopSession.shared.leave()
         AppDelegate.store?.stopCaptureAndPurge()
         // A benchmark run leaves the saved workspace as it found it.
