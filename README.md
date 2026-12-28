@@ -175,8 +175,12 @@ rebuild. Use a real signing identity to keep them.
   workspaces then sit side by side at the top: click one to see only its windows, or
   **All** to see everything. The **…** beside the open one, or a right-click on any of
   them, lets you edit its windows and name or remove it.
-  Only the name, the number of windows and an identifier are stored, so after Skybridge
-  restarts, clicking a workspace asks you to choose its windows again.
+  Clicking a workspace also opens any of its apps that are closed, behind the grid, and
+  shows their windows as they arrive. This works after Skybridge or your Mac restarts.
+  A window that stayed open is found again exactly. An app that was closed is shown with
+  the windows it opens by itself: Skybridge cannot reopen a particular document, page or
+  folder. Whether those come back is up to the app and to **Close windows when quitting an
+  application** in System Settings → Desktop & Dock.
 - **Arrange windows** needs Accessibility access. Equal layouts keep each window's
   size when the group fits. **Restore windows** returns sizes and positions, but
   not stacking order. Sheets, fixed sizes and ambiguous matches can prevent an
@@ -231,11 +235,12 @@ What happens to your data:
   what number is on a Dock badge, not what the question says. An alert names only the app
   and the reason. "May be done" is a guess, made when a busy window goes still.
 - **What is written to disk.** Settings only, on this Mac: no pictures, no
-  window titles, no tab titles and no list of your windows. Your privacy settings
-  and any tasks are kept in
-  `~/Library/Application Support/Skybridge/workspace.json`. Named workspaces (a
-  name, a window count and an identifier) and your color scheme and Dock choice are kept in
-  the app's preferences. Delete the file or the preferences to forget them.
+  window titles, no tab titles and no list of windows outside your workspaces. Your
+  privacy settings and any tasks are kept in
+  `~/Library/Application Support/Skybridge/workspace.json`. Workspaces, your color
+  scheme and your Dock choice are kept in the app's preferences. A workspace is its name and, for each window,
+  the app and the number macOS gave that window. Remove a workspace to forget it, or
+  delete the file and the preferences to forget everything.
 
 ## Status
 

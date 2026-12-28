@@ -63,7 +63,7 @@ enum PermissionCopy {
         "Skybridge never types or clicks for you.",
         "It can flag a window that may need you, from badges, counts and activity.",
         "Screen sharing, and assistants like Skydive, can see the previews too.",
-        "Only your settings and workspace names are saved, on this Mac.",
+        "Only settings and workspaces are saved, on this Mac: names and apps, never titles.",
         "You can turn either permission off in System Settings.",
     ]
     static let detailsLabel = "Full details on GitHub"

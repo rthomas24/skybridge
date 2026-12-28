@@ -100,17 +100,20 @@ struct WorkspaceBar: View {
     }
 
     private func detail(_ entry: WorkflowLibrary.Entry) -> String {
-        Self.detail(count: entry.count, open: library.resolve(entry, in: store).count)
+        Self.detail(entry, open: library.resolve(entry, in: store).count, toOpen: library.appsToOpen(entry, in: store).count)
     }
 
-    static func detail(count: Int, open: Int) -> String {
-        open == 0 ? "choose windows" : open < count ? "\(open) of \(count)" : "\(count)"
+    static func detail(_ entry: WorkflowLibrary.Entry, open: Int, toOpen: Int) -> String {
+        if entry.windows.isEmpty { return "choose windows" }
+        if toOpen > 0 { return toOpen == 1 ? "opens 1 app" : "opens \(toOpen) apps" }
+        return open < entry.count ? "\(open) of \(entry.count)" : "\(open)"
     }
 
     private func help(_ entry: WorkflowLibrary.Entry) -> String {
-        library.resolve(entry, in: store).isEmpty
-            ? "Choose the windows of \(entry.name) again. Skybridge does not save which windows they were."
-            : "Show the windows of \(entry.name)"
+        if entry.windows.isEmpty { return "Choose the windows of \(entry.name) again" }
+        let apps = library.appsToOpen(entry, in: store)
+        return apps.isEmpty ? "Show the windows of \(entry.name)"
+            : "Open " + Reopening.list(apps.map(\.name)) + " and show \(entry.name)"
     }
 }
 
@@ -176,7 +179,7 @@ struct WorkspaceEditor: View {
                 TextField("Find a window", text: $search)
                     .textFieldStyle(.roundedBorder).controlSize(.large).frame(maxWidth: 210)
             }
-            Text(prompt(open: chosen.count)).foregroundStyle(.secondary)
+            Text(prompt).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if shown.isEmpty {
                 ContentUnavailableView("No windows found", systemImage: "macwindow",
                     description: Text(search.isEmpty ? "Open a window on this desktop first." : "Try another search."))
@@ -222,13 +225,16 @@ struct WorkspaceEditor: View {
 
     private func label(_ source: Source) -> String { WorkflowLibrary.label(source, in: store) }
 
-    private func prompt(open: Int) -> String {
+    private var prompt: String {
         guard let entry = edit.entry else { return "Click the windows you want in it." }
-        let still = library.resolve(entry, in: store).count
-        if entry.handles.isEmpty {
-            return "Choose its windows again. It had \(entry.count). Skybridge does not save which ones they were."
+        if entry.windows.isEmpty {
+            return "Choose its windows once more. It had \(entry.count), saved before Skybridge remembered which apps they were."
         }
-        if still < entry.count { return "\(entry.count - still) of its \(entry.count) windows closed. Click windows to add or remove them." }
+        let here = Set(library.resolve(entry, in: store).compactMap(\.bundleID))
+        let away = entry.apps.filter { !here.contains($0.bundleID) }.map(\.name)
+        if !away.isEmpty {
+            return "Not open now: " + Reopening.list(away) + ". Saving leaves out what is not open. To keep it, cancel and click the workspace first."
+        }
         return "Click windows to add or remove them."
     }
 }

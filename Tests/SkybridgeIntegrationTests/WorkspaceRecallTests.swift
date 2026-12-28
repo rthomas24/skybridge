@@ -26,7 +26,7 @@ import Testing
         let library = WorkflowLibrary(defaults: defaults)
         let old = try #require(library.entries.first)
         #expect(old.id == id && old.count == 4 && library.resolve(old, in: store).isEmpty)
-        #expect(WorkspaceBar.detail(count: old.count, open: 0) == "choose windows")
+        #expect(WorkspaceBar.detail(old, open: 0, toOpen: 0) == "choose windows")
         let filled = try #require(library.save(old.name, windows: Array(open.prefix(3)), in: store, replacing: old))
         #expect(filled.id == id && filled.count == 3)
         #expect(library.resolve(filled, in: store).map(\.id) == open.prefix(3).map(\.id))
@@ -65,7 +65,7 @@ import Testing
         #expect(library.resolve(entry, in: store).count == 3)
         store.updateSource(open[2].id) { $0.availability = .disconnected; $0.binding = nil }
         #expect(library.resolve(entry, in: store).map(\.id) == open.prefix(2).map(\.id))
-        #expect(WorkspaceBar.detail(count: 3, open: 2) == "2 of 3")
+        #expect(WorkspaceBar.detail(entry, open: 2, toOpen: 0) == "2 of 3")
         // The editor lists the minimized window too, or saving would drop it unseen.
         let listed = WorkspaceEditor.candidates(processes: [29], chosen: library.resolve(entry, in: store), in: store)
         #expect(Set(listed.map(\.id)) == Set(open.prefix(2).map(\.id)))
@@ -106,7 +106,7 @@ import Testing
         #expect(!WorkflowLibrary.label(chosen[0], in: store).contains("Internal"))
         let data = try JSONEncoder().encode(entry)
         let text = String(decoding: data, as: UTF8.self)
-        #expect(!text.contains("Private") && !text.contains("windowID") && !text.contains("handles"))
+        #expect(text.contains("example.private") && !text.contains("title") && !text.contains("Internal"))
         store.updateSource(windows[0].id) { $0.binding?.processID = 100 }
         #expect(library.resolve(entry, in: store).count == 1)
         #expect(library.save("Morning", windows: chosen, in: store, replacing: entry) == nil)
@@ -115,7 +115,8 @@ import Testing
         let restarted = WorkflowLibrary(defaults: defaults)
         let unlinked = try #require(restarted.entries.first)
         #expect(unlinked.count == 2)
-        #expect(restarted.resolve(unlinked, in: store).isEmpty)
+        // One of its two windows is still the same one, so only that one is shown.
+        #expect(restarted.resolve(unlinked, in: store).map(\.id) == [windows[2].id])
         #expect(restarted.save("Morning", windows: [windows[1]], in: store, replacing: unlinked) != nil)
         #expect(restarted.entries.count == 1)
         #expect(restarted.entries.first?.id == entry.id)
@@ -123,5 +124,68 @@ import Testing
         #expect(restarted.resolve(restarted.entries[0], in: store).isEmpty)
         restarted.remove(entry.id)
         #expect(WorkflowLibrary(defaults: defaults).entries.isEmpty)
+    }
+
+    private func add(_ app: String, process: Int32, window: UInt32, to store: WorkspaceStore) -> Source {
+        let source = store.addSource(from: DiscoveredWindow(
+            binding: WindowBinding(processID: process, windowID: window), appName: app, bundleID: "example.\(app)"))
+        store.updateSource(source.id) { $0.availability = .available }
+        return store.source(source.id)!
+    }
+
+    @Test func aWorkspaceFindsItsWindowsAndAppsAfterARestart() throws {
+        let suite = "WorkflowTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let before = WorkspaceStore()
+        let chosen = [add("Notes", process: 5, window: 50, to: before), add("Web", process: 6, window: 60, to: before),
+                      add("Web", process: 6, window: 61, to: before)]
+        #expect(WorkflowLibrary(defaults: defaults).save("Trip", windows: chosen, in: before) != nil)
+
+        // Skybridge restarts. Web kept running, Notes was closed.
+        let library = WorkflowLibrary(defaults: defaults)
+        let entry = try #require(library.entries.first)
+        let after = WorkspaceStore()
+        let other = add("Web", process: 6, window: 62, to: after)
+        let second = add("Web", process: 6, window: 61, to: after)
+        let first = add("Web", process: 6, window: 60, to: after)
+        #expect(library.resolve(entry, in: after).map(\.id) == [first.id, second.id])
+        #expect(library.appsToOpen(entry, in: after).map(\.name) == ["Notes"])
+        #expect(WorkspaceBar.detail(entry, open: 2, toOpen: 1) == "opens 1 app")
+
+        // Notes comes back as a new process with two windows. Both belong, in Notes's place.
+        let notes = [add("Notes", process: 9, window: 90, to: after), add("Notes", process: 9, window: 91, to: after)]
+        #expect(library.resolve(entry, in: after).map(\.id) == notes.map(\.id) + [first.id, second.id])
+        #expect(library.appsToOpen(entry, in: after).isEmpty)
+
+        // One of two closed: the window that was never part of it does not take its place.
+        after.updateSource(first.id) { $0.binding = nil; $0.availability = .disconnected }
+        #expect(!library.resolve(entry, in: after).contains { $0.id == other.id })
+        // With only a window out of sight the app is asked to show one.
+        after.updateSource(second.id) { $0.availability = .paused }
+        #expect(library.appsToOpen(entry, in: after).map(\.name) == ["Web"])
+        #expect(library.resolve(entry, in: after).contains { $0.id == second.id })
+
+        // The same numbers under another app, as after a Mac restart, are not a match.
+        let reused = WorkspaceStore()
+        _ = add("Other", process: 5, window: 50, to: reused)
+        #expect(library.resolve(entry, in: reused).isEmpty)
+        #expect(library.appsToOpen(entry, in: reused).map(\.name) == ["Notes", "Web"])
+    }
+
+    @Test func reopeningWaitsForWindowsAndSaysWhatDidNotComeBack() throws {
+        #expect(!Reopening.isDone(elapsed: 5, quiet: 1, waiting: 0, withoutWindow: 0))
+        #expect(Reopening.isDone(elapsed: 5, quiet: 3, waiting: 0, withoutWindow: 0))
+        #expect(!Reopening.isDone(elapsed: 30, quiet: 30, waiting: 1, withoutWindow: 1))
+        #expect(Reopening.isDone(elapsed: 9, quiet: 9, waiting: 1, withoutWindow: 0))
+        #expect(Reopening.isDone(elapsed: 45, quiet: 45, waiting: 1, withoutWindow: 1))
+        let notes = WorkflowLibrary.App(bundleID: "a", name: "Notes"), web = WorkflowLibrary.App(bundleID: "b", name: "Web")
+        var entry = WorkflowLibrary.Entry(id: UUID(), name: "Trip", count: 3)
+        entry.windows = [.init(app: notes, process: 1, window: 1), .init(app: web, process: 2, window: 2),
+                         .init(app: web, process: 2, window: 3)]
+        #expect(Reopening.report(entry, failed: [], open: ["a": 1, "b": 2]) == nil)
+        #expect(Reopening.report(entry, failed: ["a"], open: ["b": 1])
+            == "Couldn’t open Notes. Web has 1 of its 2 windows open.")
+        #expect(Reopening.report(entry, failed: [], open: ["b": 2]) == "Notes opened without a window.")
     }
 }

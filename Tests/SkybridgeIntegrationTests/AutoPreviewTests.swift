@@ -169,7 +169,7 @@ import Testing
         let text = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
         #expect(!text.contains("Editor") && !text.contains("example.editor") && !text.contains("Secret"))
         #expect(PermissionCopy.privacy.contains("No pictures are saved"))
-        #expect(PermissionCopy.more.joined().contains("settings and workspace names are saved"))
+        #expect(PermissionCopy.more.joined().contains("settings and workspaces are saved"))
 
         // An older file with a window list is not read back in either.
         let older = WorkspaceStore()
