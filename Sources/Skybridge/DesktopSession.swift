@@ -93,6 +93,9 @@ final class DesktopSession {
         window.isMovable = false
         window.isRestorable = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenNone]
+        for change in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(gridMoved), name: change, object: window)
+        }
         show()
     }
 
@@ -246,15 +249,28 @@ final class DesktopSession {
 
     @ObservationIgnored private var fitting: Task<Void, Never>?
 
+    /// macOS can shorten the grid to end above a Dock that is in view. Put it back, so the
+    /// desktop never shows behind the Dock.
+    @objc private func gridMoved() {
+        guard DockChoice.shared.alwaysShows, fitting == nil, presenting, stackView == nil, !arranged,
+              !silo.active, !awaitingPickerFocus, let window, let screen = window.screen,
+              window.frame != gridFrame(on: screen) else { return }
+        fitGrid()
+    }
+
     /// While the menu bar still shows, macOS moves a window that covers the display down below
     /// it, and leaves it there once the bar has hidden. Fill the display again until it stays.
     private func fitGrid() {
         fitting?.cancel()
         fitting = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.fitting = nil } }
             await GridFit.settle {
                 guard let self, let window = self.window, let screen = window.screen, self.presenting,
                       self.stackView == nil, !self.arranged, !self.silo.active, !self.awaitingPickerFocus,
                       !NSApp.isHidden else { return nil }
+                // SwiftUI makes the window resizable again after launch, and macOS keeps a
+                // resizable window from running on behind a Dock that is in view.
+                if window.styleMask.contains(.resizable) { window.styleMask.remove(.resizable) }
                 return (window.frame, self.gridFrame(on: screen))
             } set: { self?.window?.setFrame($0, display: true) }
         }
