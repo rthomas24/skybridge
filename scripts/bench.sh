@@ -42,13 +42,16 @@ rm -f "$RESULT"
 open -n "$OUT/Bench Fixtures.app" --args --fast
 sleep 2
 open -n "$OUT/Skybridge.app" --env SKYBRIDGE_BENCH="$RESULT" --env SKYBRIDGE_BENCH_LAUNCH="$OUT/Bench Fixtures Late.app"
-for _ in $(seq 1 150); do [ -f "$RESULT" ] && break; sleep 1; done
+sleep 5
+for _ in $(seq 1 300); do pgrep -f "$OUT/Skybridge.app" > /dev/null || break; sleep 1; done
+pkill -f "$OUT/Skybridge.app" && echo "Stopped the test copy after 5 minutes." >&2
 pkill -f "$OUT/Bench Fixtures" || true
-[ -f "$RESULT" ] || { echo "No result after 150 s." >&2; pkill -f "$OUT/Skybridge.app" || true; exit 1; }
+[ -f "$RESULT" ] || { echo "No result." >&2; exit 1; }
 python3 - "$RESULT" <<'PY'
 import json, sys
 report = json.load(open(sys.argv[1]))
 if "error" in report: print("ERROR:", report["error"])
+print("finished phase:", report.get("phase"))
 print(f"{'metric':38} {'n':>4} {'median':>9} {'p90':>9} {'max':>9}")
 for name, m in sorted(report["metricsMs"].items()):
     print(f"{name:38} {m['n']:4d} {m['median']:9.1f} {m['p90']:9.1f} {m['max']:9.1f}")

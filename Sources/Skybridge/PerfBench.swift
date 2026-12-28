@@ -55,9 +55,6 @@ final class PerfBench {
     /// A preview is being drawn with this frame. A frame counts once, the first time.
     func drew(_ frame: ThumbnailFrame) {
         guard lastDrawn[frame.sourceID] != frame.capturedAt else { return }
-        if lastDrawn[frame.sourceID] == nil {
-            record("startup.previewDrawn", Self.now - launched)
-        }
         lastDrawn[frame.sourceID] = frame.capturedAt
         drawnFrames[frame.sourceID, default: 0] += 1
         record("draw.latency", Date().timeIntervalSince(frame.capturedAt))
@@ -87,18 +84,27 @@ final class PerfBench {
         }
 
         // Startup: from launch until every fixture window shows a picture.
-        guard await wait(20, { fixtures().count >= 2 && drawn(fixtures()) }) else {
-            return finish(error: "The fixture windows never showed a preview: \(fixtures().count) found, "
+        if await wait(20, { fixtures().count >= 2 && drawn(fixtures()) }) {
+            record("startup.fixturesDrawn", Self.now - launched)
+        } else {
+            // A window whose picture never changes can wait a long time for its first frame.
+            count("startup.fixturesDrawn.timeout20s")
+            samples["startup.fixturesStillBlankAfter20s"] = [Double(fixtures().filter { lastDrawn[$0.id] == nil }.count)]
+            guard fixtures().count >= 2 else {
+                return finish(error: "The fixture windows never showed a preview: \(fixtures().count) found, "
                 + "\(fixtures().filter { lastDrawn[$0.id] != nil }.count) drawn, "
                 + "\(store.sources.filter { $0.bundleID == PerfBench.fixtureBundle }.count) known. "
                 + "sources \(store.sources.count), allowed \(store.sources.filter { $0.pixelConsent == .pixelsAllowed }.count), "
+                + "signals \(store.sources.filter { map.capture.lastSignal(for: $0.id) != nil }.count), "
+                + "suspended \(store.sources.filter { map.capture.isSuspended($0.id) }.count), "
+                + "pictures \(map.frames.count), fixture pictures \(fixtures().filter { map.frames.frame(for: $0.id) != nil }.count), "
                 + "drawn \(lastDrawn.count), mode \(map.capture.mode), stopped \(map.capture.isStopped), "
                 + "auth \(map.capture.authorization), streams \(map.capture.activeStreamCount), "
                 + "states \(Dictionary(grouping: map.capture.streamStates.values, by: { "\($0)" }).mapValues(\.count)), "
                 + "presenting \(DesktopSession.shared.presenting), active \(NSApp.isActive), hidden \(NSApp.isHidden), "
                 + "away \(DesktopSession.shared.screenAway), notice \(map.notice ?? "-"), issue \(DesktopSession.shared.issue ?? "-")")
+            }
         }
-        record("startup.fixturesDrawn", Self.now - launched)
         let targets = fixtures()
         try? await Task.sleep(for: .seconds(2))
 
@@ -115,6 +121,7 @@ final class PerfBench {
         record("idle.drawnFramesPerSecond", Double(fastest) / idle / 1000)
         samples["idle.previews"] = [Double(lastDrawn.count)]
 
+        write(phase: "idle")
         // Grid: click a preview, wait for the real window, come back.
         for _ in 0..<3 {
             for target in targets {
@@ -130,6 +137,23 @@ final class PerfBench {
             }
         }
 
+        write(phase: "grid")
+        // Inside Skybridge: hop between windows from the switcher, without going back.
+        await settle()
+        if DesktopSession.shared.silo.isTrusted, let first = targets.first, let binding = store.source(first.id)?.binding {
+            await open(first.id, binding: binding, stack: false, name: "open.gridEnter")
+            try? await Task.sleep(for: .milliseconds(400))
+            for _ in 0..<3 {
+                for target in targets.dropFirst() + [first] {
+                    guard let binding = store.source(target.id)?.binding else { continue }
+                    await open(target.id, binding: binding, stack: false, name: "open.switch")
+                    try? await Task.sleep(for: .milliseconds(350))
+                }
+            }
+            post(.back)
+        }
+
+        write(phase: "switch")
         // Stack: hop between windows without going back to the grid.
         await settle()
         if let first = targets.first, let binding = store.source(first.id)?.binding {
@@ -149,6 +173,7 @@ final class PerfBench {
         post(.back)
         await settle()
 
+        write(phase: "stack")
         // A window that opens while the grid is showing.
         if let path = ProcessInfo.processInfo.environment["SKYBRIDGE_BENCH_LAUNCH"], !path.isEmpty {
             let config = NSWorkspace.OpenConfiguration()
@@ -156,8 +181,9 @@ final class PerfBench {
             config.addsToRecentItems = false
             let start = Self.now
             let app = try? await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: config)
-            if await wait(20, { drawn(fixtures(PerfBench.lateBundle)) }) {
-                record("newWindow.previewDrawn", Self.now - start)
+            // The grid may have no room to draw one more tile, so look for its picture.
+            if await wait(20, { fixtures(PerfBench.lateBundle).contains { map.thumbnail(for: $0) != nil } }) {
+                record("newWindow.previewReady", Self.now - start)
             } else { count("newWindow.timeout") }
             NSApp.activate()
             try? await Task.sleep(for: .seconds(1))
@@ -209,7 +235,13 @@ final class PerfBench {
 
     private func finish(error: String?) {
         timer?.invalidate()
-        var report: [String: Any] = ["counts": counts]
+        write(phase: "done", error: error)
+        NSApp.terminate(nil)
+    }
+
+    /// Written after every phase, so a run that stops early still says how far it got.
+    private func write(phase: String, error: String? = nil) {
+        var report: [String: Any] = ["counts": counts, "phase": phase]
         if let error { report["error"] = error }
         var metrics: [String: Any] = [:]
         for (name, values) in samples where !values.isEmpty {
@@ -222,7 +254,6 @@ final class PerfBench {
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: output))
         }
-        NSApp.terminate(nil)
     }
 
     // MARK: Readings taken off the main thread
@@ -233,6 +264,10 @@ final class PerfBench {
             as? [[String: Any]] ?? []
         for row in list where (row[kCGWindowLayer as String] as? Int) == 0
             && ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0 {
+            // Title bar helpers and other slivers are not what a person sees as the window.
+            guard let bounds = (row[kCGWindowBounds as String] as? NSDictionary)
+                    .flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }),
+                  bounds.width >= 100, bounds.height >= 60 else { continue }
             guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { continue }
             return (id, pid)

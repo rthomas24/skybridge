@@ -256,12 +256,14 @@ struct RootView: View {
         Attention.shared.acknowledge(source)
         if session.silo.active {
             session.silo.select(current)
+            PerfBench.shared?.opened(session.silo.current == binding.window ? .inFront : .unconfirmed)
             return
         }
         var refusal: String?
         if !stacked, session.silo.isTrusted {
             do {
                 try work(on: current)
+                PerfBench.shared?.opened(.inFront)
                 return
             } catch {
                 // Open it on the desktop as before, and say why.
