@@ -8,6 +8,7 @@ final class DesktopSession {
     @ObservationIgnored weak var window: NSWindow?
     @ObservationIgnored private var bar: NSPanel?
     @ObservationIgnored private let tiler = WindowTiler()
+    let silo = Silo()
     var issue: String?
     var arranged = false
     var expanded: String?
@@ -129,12 +130,47 @@ final class DesktopSession {
         returnPanel?.close()
         returnPanel = nil
         guard let window, let screen = NSScreen.main ?? window.screen else { return }
-        if original == nil { original = NSApp.presentationOptions }
+        if original == nil {
+            original = NSApp.presentationOptions
+            // Coming back soon after leaving, macOS can still report the bars as hidden.
+            // A larger area on the same display is that late answer, so keep the first one.
+            if desktopArea.map({ $0.display != screen.frame || !screen.visibleFrame.contains($0.visible) }) ?? true {
+                desktopArea = (screen.frame, screen.visibleFrame)
+            }
+        }
         NSApp.activate()
         NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
         window.setFrame(screen.frame, display: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(nil)
+        // The grid covers the display again, so windows go back out of sight.
+        if let problem = silo.end() { issue = problem }
+    }
+
+    /// The display and the part clear of the menu bar and Dock, measured before the grid
+    /// hides both. They are back while a window is on the stage, but macOS reports it late.
+    @ObservationIgnored private var desktopArea: (display: CGRect, visible: CGRect)?
+
+    /// The Dock and menu bar coming back also count as a screen change. Only a different
+    /// display means the stage no longer fits.
+    func screensChanged() {
+        if silo.active {
+            if let area = desktopArea, NSScreen.screens.contains(where: { $0.frame == area.display }) { return }
+            show()
+        } else if NSApp.isActive && presenting && !arranged { show() }
+    }
+
+    /// Shows one real window alone on a Skybridge backdrop, with `rail` beside it.
+    func work<Rail: View>(on source: Source, members: @escaping () -> [Source],
+                          @ViewBuilder rail: @escaping () -> Rail) throws {
+        guard let screen = window?.screen ?? NSScreen.main else { throw TileFailure("No display found.") }
+        try silo.enter(source, on: screen, visible: desktopArea.flatMap { $0.display == screen.frame ? $0.visible : nil } ?? screen.visibleFrame,
+                       surface: SiloPanels(silo: silo, rail: rail), members: members)
+        // Only now, with the backdrop up, so the desktop never shows in between.
+        leave()
+        returnPanel?.close()
+        returnPanel = nil
+        window?.orderBack(nil)
     }
 
     func leave() {
@@ -234,6 +270,7 @@ final class DesktopSession {
             FileHandle.standardError.write(Data(("EXIT\n" + Thread.callStackSymbols.prefix(14).joined(separator: "\n") + "\n").utf8))
         }
         guard restore() else { return }
+        silo.end()
         returnPanel?.close()
         returnPanel = nil
         stackView = nil
