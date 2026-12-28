@@ -19,6 +19,10 @@ let package = Package(
         .library(name: "SkybridgeCore", targets: ["SkybridgeCore"]),
         .executable(name: "Skybridge", targets: ["Skybridge"]),
     ],
+    dependencies: [
+        // One-click updates. Pinned: raise it on purpose, after reading the release notes.
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.1"),
+    ],
     targets: [
         .target(name: "SkybridgeCore"),
         .target(name: "SkybridgeMap", dependencies: ["SkybridgeCore"]),
@@ -26,7 +30,12 @@ let package = Package(
         .target(name: "SkybridgeNavigation", dependencies: ["SkybridgeCore"]),
         .executableTarget(
             name: "Skybridge",
-            dependencies: ["SkybridgeCore", "SkybridgeMap", "SkybridgeLenses", "SkybridgeNavigation"]
+            dependencies: [
+                "SkybridgeCore", "SkybridgeMap", "SkybridgeLenses", "SkybridgeNavigation",
+                .product(name: "Sparkle", package: "Sparkle"),
+            ],
+            // Inside the app bundle, Sparkle sits in Contents/Frameworks.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         .testTarget(name: "SkybridgeIntegrationTests", dependencies: [
             "Skybridge", "SkybridgeMap", "SkybridgeNavigation", "SkybridgeLenses", "SkybridgeCore"

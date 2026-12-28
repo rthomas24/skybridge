@@ -140,13 +140,14 @@ struct RootView: View {
             }
         }
         .task {
-            // Attention signals: look once a second while previews run and nobody is away.
+            // Attention signals: look once a second unless capture is stopped or the person is
+            // away. What was raised before a break is still there after it.
             while !Task.isCancelled {
-                if !shared.isEmpty, !session.screenAway, !map.capture.isStopped {
+                if !session.screenAway, !map.capture.isStopped {
                     PerfBench.time("attention") {
                         Attention.shared.scan(previews: shared, map: map, tabs: BrowserTabs.shared.tabs, apps: apps)
                     }
-                } else if !Attention.shared.signals.isEmpty, map.capture.isStopped || session.screenAway {
+                } else if !Attention.shared.signals.isEmpty, map.capture.isStopped {
                     Attention.shared.clearAll()
                 }
                 try? await Task.sleep(for: .seconds(1))
@@ -346,13 +347,15 @@ struct RootView: View {
     /// first previewed window for a Dock badge.
     private func openSignal(_ signal: AttentionSignal) {
         if let source = shared.first(where: { Attention.key($0) == signal.key })
+            ?? shared.first(where: { signal.window != nil && $0.binding?.windowID == signal.window })
             ?? shared.first(where: { $0.binding.map { Attention.key(app: $0.processID) } == signal.key }) {
             openWindow(source)
         } else if let tab = BrowserTabs.shared.tabs.first(where: { Attention.key($0) == signal.key }) {
             openTab(tab)
-        } else if signal.key.hasPrefix("app:"), let pid = Int32(signal.key.dropFirst(4)),
+        } else if let pid = Attention.shared.owner(of: signal),
                   let app = NSRunningApplication(processIdentifier: pid) {
-            // No previewed window to raise: bring the app forward and step back.
+            // No previewed window to raise, or a question that is a window of its own: bring
+            // the app forward and step back.
             let screen = session.window?.screen
             Attention.shared.acknowledge(key: signal.key)
             session.leave()
@@ -465,8 +468,8 @@ struct RootView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 21))
                 .overlay(RoundedRectangle(cornerRadius: 21).strokeBorder(.white.opacity(moving ? 0.9 : 0.16)))
                 .overlay {
-                    if let source = live.first(where: { $0.id.description == id }), Attention.shared.signal(for: source) != nil {
-                        RoundedRectangle(cornerRadius: 21).strokeBorder(AttentionBar.tint, lineWidth: 3)
+                    if let source = live.first(where: { $0.id.description == id }), let signal = Attention.shared.signal(for: source) {
+                        AttentionRing(signal: signal, cornerRadius: 21)
                     }
                 }
                 .shadow(color: .black.opacity(moving ? 0.5 : 0.25), radius: moving ? 28 : 13, y: moving ? 20 : 6)
@@ -489,14 +492,15 @@ struct RootView: View {
             Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
             Spacer()
             if let source, let signal = Attention.shared.signal(for: source) {
-                Label(signal.isGuess ? "May be done" : "Needs attention",
-                      systemImage: signal.isGuess ? "questionmark.circle" : "bell.badge.fill")
-                    .font(.caption.weight(.bold)).foregroundStyle(.black).lineLimit(1)
-                    .padding(.horizontal, 8).padding(.vertical, 3).background(AttentionBar.tint, in: Capsule())
+                // The words give way first when a tile is narrow; the buttons never do.
+                ViewThatFits(in: .horizontal) {
+                    AttentionTag(signal: signal)
+                    AttentionDot(signal: signal)
+                }.accessibilityElement(children: .ignore).accessibilityLabel("Needs attention: " + signal.detail)
             }
             if let source {
                 Button { openWindow(source) } label: {
-                    Label("Open", systemImage: "arrow.up.forward.app")
+                    Label("Open", systemImage: "arrow.up.forward.app").fixedSize()
                 }.help("Work in the real window, inside Skybridge")
                 Button { auto.dismiss(source.id); map.revokePixels(for: source.id); session.expanded = nil } label: {
                     Image(systemName: "xmark.circle")

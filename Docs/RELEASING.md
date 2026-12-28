@@ -18,6 +18,11 @@
 3. Save notary credentials in the keychain. The command asks for the Apple Account, Team ID
    and an app-specific password: `xcrun notarytool store-credentials skybridge-notary`
 
+4. Create the key that signs updates: `.build/artifacts/sparkle/Sparkle/bin/generate_keys`.
+   The private half goes into the login keychain and must never be committed or shared. Put
+   the public half it prints into `Resources/sparkle-public-key.txt` and commit that. Keep a
+   backup of the private key somewhere safe (`generate_keys -x <file>` exports it).
+
 ## What a release does
 
 It builds for arm64 and x86_64 with macOS 14.0 as the minimum, and signs with the hardened
@@ -40,8 +45,10 @@ Push the commit you built from first. Create the release as a draft, which only 
 write access can see, and do the download check above on the draft's file:
 
     gh release create v0.1.0 dist/release/Skybridge-0.1.0.dmg dist/release/Skybridge-0.1.0.dmg.sha256 \
+        dist/release/appcast.xml \
         --draft --target "$(git rev-parse HEAD)" --title "Skybridge 0.1.0" --notes-file <notes>
 
 Then publish it with `gh release edit v0.1.0 --draft=false`. This is the public step.
-The app's update check reads the newest published release, so the tag must be `v` plus the
-app's version, such as `v0.2.0`. Drafts and pre-releases are not offered to anyone.
+Installed copies read `appcast.xml` from the newest published release, so upload it with every
+release and keep the tag as `v` plus the version, such as `v0.2.0`. Drafts and pre-releases
+are not offered to anyone. The build number must go up each time; it is the commit count.

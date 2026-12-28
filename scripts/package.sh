@@ -6,13 +6,15 @@
 #   scripts/package.sh verify F   check a finished release disk image again
 #   scripts/package.sh local      LOCAL TEST ONLY image: ad hoc signed, never for users
 #
-# A release needs two things on this Mac:
+# A release needs three things on this Mac:
 #   1. A "Developer ID Application" certificate with its private key in the keychain.
 #      With more than one, name it: SKYBRIDGE_SIGN_IDENTITY="Developer ID Application: …"
 #   2. Notary credentials saved in the keychain under a profile name. Run it yourself, it
 #      asks for the Apple Account, the Team ID and an app-specific password:
 #          xcrun notarytool store-credentials skybridge-notary
 #      Another profile name can be given with SKYBRIDGE_NOTARY_PROFILE.
+#   3. The key that signs updates, in the keychain, with its public half committed in
+#      Resources/sparkle-public-key.txt. See Docs/RELEASING.md.
 #
 # The finished file only appears under dist/release once every check has passed. Nothing
 # here publishes anything.
@@ -24,6 +26,7 @@ BUILD="${SKYBRIDGE_BUILD:-$(git rev-list --count HEAD)}"
 PROFILE="${SKYBRIDGE_NOTARY_PROFILE:-skybridge-notary}"
 RELEASE_ID="dev.skybridge.Skybridge"
 MIN_MACOS="14.0"
+PUBLIC_KEY="Resources/sparkle-public-key.txt"
 WORK="$PWD/dist/work"
 MOUNT=""
 
@@ -70,6 +73,13 @@ preflight() {
         echo "         To save them, run: xcrun notarytool store-credentials $PROFILE"
     fi
 
+    # Without it, people who install this version could never update from inside the app.
+    if [ -f "$PUBLIC_KEY" ] && [ "$(tr -d '[:space:]' < "$PUBLIC_KEY" | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = 32 ]; then
+        echo "ok       update key: $PUBLIC_KEY"
+    else
+        missing "the public half of the update-signing key in $PUBLIC_KEY. See Docs/RELEASING.md."
+    fi
+
     if [ -z "$(git status --porcelain)" ]; then
         echo "ok       source: clean at $(git rev-parse --short HEAD)"
     else
@@ -113,10 +123,17 @@ check_app() { # app, bundle id. True for release and local builds alike.
         grep -q "minos $MIN_MACOS\$" <<<"$info" \
             || fail "the $arch code does not target macOS $MIN_MACOS."
     done
-    # Everything it links must come with macOS, or it would only start on the build Mac.
-    if otool -L "$bin" | sed '/:$/d' | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)'; then
+    # Everything it links must come with macOS or sit inside the app, or it would only
+    # start on the build Mac.
+    if otool -L "$bin" | sed '/:$/d' | awk '{print $1}' \
+        | grep -vE '^(/usr/lib/|/System/Library/|@rpath/Sparkle\.framework/)'; then
         fail "the app links the libraries above, which are not part of macOS."
     fi
+    info="$(otool -l "$bin")"
+    grep -q '@executable_path/../Frameworks' <<<"$info" || fail "the app would not find Sparkle."
+    for arch in arm64 x86_64; do
+        lipo "$1/Contents/Frameworks/Sparkle.framework/Sparkle" -verify_arch "$arch" || fail "Sparkle has no $arch code."
+    done
     info="$(codesign -dv "$1" 2>&1)"
     grep -q 'flags=.*runtime' <<<"$info" || fail "the hardened runtime is off."
     entitlements="$(codesign -d --entitlements - "$1" 2>/dev/null)"
@@ -146,6 +163,8 @@ verify_release() { # image
     signature="$(codesign -dvv "$app" 2>&1)"
     grep -q '^Authority=Developer ID Application: ' <<<"$signature" || fail "the app is not signed with a Developer ID."
     grep -q '^Timestamp=' <<<"$signature" || fail "the signature has no secure timestamp."
+    [ "$(plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist" 2>/dev/null)" = "$(tr -d '[:space:]' < "$PUBLIC_KEY")" ] \
+        || fail "the app does not carry the update key, so it could not update itself."
     xcrun stapler validate "$app" || fail "no notarization ticket is stapled to the app."
     spctl --assess --type execute "$app" || fail "Gatekeeper rejects the app."
     unmount
@@ -174,7 +193,15 @@ release() {
     xcrun stapler staple "$image"
     verify_release "$image"
 
-    mkdir -p dist/release
+    # The feed that installed copies read. Signed with the private key in the keychain.
+    local feed="$WORK/feed"
+    mkdir -p "$feed" dist/release
+    cp "$image" "$feed/"
+    .build/artifacts/sparkle/Sparkle/bin/generate_appcast \
+        --download-url-prefix "https://github.com/rthomas24/skybridge/releases/download/v$VERSION/" \
+        -o "$feed/appcast.xml" "$feed"
+    grep -q 'sparkle:edSignature=' "$feed/appcast.xml" || fail "the update feed is not signed."
+    mv "$feed/appcast.xml" dist/release/appcast.xml
     mv "$image" "$final"
     (cd dist/release && shasum -a 256 "$(basename "$final")" > "$(basename "$final").sha256")
     rm -rf "$WORK" # or macOS may open this spare copy instead of the installed app
@@ -189,7 +216,12 @@ local_test() {
     rm -rf "$WORK"; mkdir -p "$WORK" dist/local-test
     SKYBRIDGE_UNIVERSAL=1 SKYBRIDGE_BUNDLE_ID="$id" SKYBRIDGE_APP="$app" SKYBRIDGE_APP_NAME="$name" \
         SKYBRIDGE_VERSION="$VERSION" SKYBRIDGE_BUILD="$BUILD" CONFIG=release scripts/make-app.sh
-    codesign --force --options runtime --sign - "$app"
+    # An ad hoc signature has no team, so the hardened runtime would refuse Sparkle.
+    cat > "$WORK/local.entitlements" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>
+PLIST
+    codesign --force --options runtime --entitlements "$WORK/local.entitlements" --sign - "$app"
     check_app "$app" "$id"
     make_image "$app" "$final" "$name"
     mount_image "$final"
