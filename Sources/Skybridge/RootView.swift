@@ -34,8 +34,6 @@ struct RootView: View {
     private var processes: Set<Int32> { Set(apps.map(\.processIdentifier)) }
     private var browsing: Bool { live.isEmpty || shelf }
     private var selected: [Source] { selection.resolve(in: store.sources, privacy: store.privacy) }
-    @State private var dragging: String?
-    @State private var offset = CGSize.zero
     @State private var apps: [NSRunningApplication] = []
 
     private var map: MapModel { MapFeature.model(for: store)! }
@@ -378,7 +376,7 @@ struct RootView: View {
                     })
     }
 
-    /// The person dragged a window to another place in the Stack.
+    /// The person dragged a window to another place in the grid or the Stack.
     private func reorder(_ windows: [String]) {
         session.order = Reorder.refill(session.order, with: windows)
     }
@@ -716,48 +714,29 @@ struct RootView: View {
         GeometryReader { proxy in
             let items = visible
             let boxes = DesktopLayout.frames(count: items.count, in: proxy.size, focus: focus)
-            ForEach(Array(items.prefix(boxes.count).enumerated()), id: \.element) { i, id in
-                let box = boxes[i]
-                let moving = dragging == id
+            ReorderList(items: items.map(GridCard.init), frames: boxes, size: proxy.size, scrolls: false,
+                        stepNames: ("Move back", "Move forward"), moved: reorder) { card, clicks in
+                let id = card.id
                 VStack(spacing: 0) {
-                    chrome(id).gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("desk"))
-                        .onChanged { value in
-                            dragging = id
-                            offset = value.translation
-                        }
-                        .onEnded { value in
-                            dragging = nil
-                            offset = .zero
-                            if let hit = boxes.firstIndex(where: { $0.contains(value.location) }) {
-                                var next = items
-                                next.swapAt(i, hit)
-                                order = next
-                            }
-                        })
-                    content(id).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    chrome(id, clicks)
+                    content(id, clicks).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(width: max(1, box.width), height: max(1, box.height))
                 .desktopGlass(RoundedRectangle(cornerRadius: 21))
                 .clipShape(RoundedRectangle(cornerRadius: 21))
-                .overlay(RoundedRectangle(cornerRadius: 21).strokeBorder(.white.opacity(moving ? 0.9 : 0.16)))
+                .overlay(GridCardEdge())
                 .overlay {
                     if let source = live.first(where: { $0.id.description == id }), let signal = Attention.shared.signal(for: source) {
                         AttentionRing(signal: signal, cornerRadius: 21)
                     }
                 }
-                .shadow(color: .black.opacity(moving ? 0.5 : 0.25), radius: moving ? 28 : 13, y: moving ? 20 : 6)
-                .scaleEffect(moving && !reduceMotion ? 1.045 : 1)
-                .rotation3DEffect(.degrees(moving && !reduceMotion ? 5 : 0), axis: (x: 1, y: -0.4, z: 0))
-                .animation(reduceMotion ? nil : .spring(duration: 0.23), value: moving)
-                .position(x: box.midX, y: box.midY)
-                .offset(moving ? offset : .zero).zIndex(moving ? 2 : 0)
+                .shadow(color: .black.opacity(0.25), radius: 13, y: 6)
             }
-        }.coordinateSpace(name: "desk")
+        }
         .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.08), value: visible)
         .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.08), value: focus)
     }
 
-    private func chrome(_ id: String) -> some View {
+    private func chrome(_ id: String, _ clicks: ReorderClicks) -> some View {
         let source = live.first { $0.id.description == id }
         let name = source.map(label) ?? ""
         return HStack(spacing: 10) {
@@ -773,15 +752,17 @@ struct RootView: View {
                 }.accessibilityElement(children: .ignore).accessibilityLabel("Needs attention: " + signal.detail)
             }
             if let source {
-                Button { openWindow(source) } label: {
+                Button { clicks.click { openWindow(source) } } label: {
                     Label("Open", systemImage: "arrow.up.forward.app").fixedSize()
                 }.help("Work in the real window, inside Skybridge")
-                Button { auto.dismiss(source.id); map.revokePixels(for: source.id); session.expanded = nil } label: {
+                Button {
+                    clicks.click { auto.dismiss(source.id); map.revokePixels(for: source.id); session.expanded = nil }
+                } label: {
                     Image(systemName: "xmark.circle")
                 }.help("Remove and stop capturing this window")
                 .accessibilityLabel("Remove preview of " + source.appName)
             }
-            Button { toggle(id) } label: {
+            Button { clicks.click { toggle(id) } } label: {
                 Image(systemName: session.expanded == id ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .frame(width: 28, height: 30)
             }.help(session.expanded == id ? "Show all windows" : "Enlarge window")
@@ -796,11 +777,11 @@ struct RootView: View {
         session.expanded = session.expanded == id ? nil : id
     }
 
-    @ViewBuilder private func content(_ id: String) -> some View {
+    @ViewBuilder private func content(_ id: String, _ clicks: ReorderClicks) -> some View {
         if let source = live.first(where: { $0.id.description == id }) {
             DesktopPreview(source: source, map: map,
                 native: source.binding.flatMap { outlines.frames[$0]?.size },
-                enlarge: session.expanded == id || (focus && ids.first == id)) { openWindow(source) }
+                enlarge: session.expanded == id || (focus && ids.first == id)) { clicks.click { openWindow(source) } }
         }
     }
 
@@ -913,6 +894,15 @@ struct RootView: View {
     }
 }
 
+
+/// A window's card in the grid, by source.
+private struct GridCard: Identifiable { let id: String }
+
+/// Bright while the card is dragged.
+private struct GridCardEdge: View {
+    @Environment(\.reorderHeld) private var held
+    var body: some View { RoundedRectangle(cornerRadius: 21).strokeBorder(.white.opacity(held ? 0.9 : 0.16)) }
+}
 
 /// When a Stack that was on comes back: once the person has gone from the grid to another
 /// ordinary app. Inside Skybridge, grid or window, it stays away.
