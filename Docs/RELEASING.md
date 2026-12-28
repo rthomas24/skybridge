@@ -33,4 +33,13 @@ Set `SKYBRIDGE_VERSION` for each release. The build number is the number of comm
   [INSTALL.md](INSTALL.md) word for word. Files copied locally skip Gatekeeper's first-open check.
 - Try macOS 14 and an Intel Mac.
 - Decide on a license. Without one, people have no stated terms for using the app or code.
-- Remove the "Not available yet" note from INSTALL.md and link it from the README.
+
+## Publish
+
+Push the commit you built from first. Create the release as a draft, which only people with
+write access can see, and do the download check above on the draft's file:
+
+    gh release create v0.1.0 dist/release/Skybridge-0.1.0.dmg dist/release/Skybridge-0.1.0.dmg.sha256 \
+        --draft --target "$(git rev-parse HEAD)" --title "Skybridge 0.1.0" --notes-file <notes>
+
+Then publish it with `gh release edit v0.1.0 --draft=false`. This is the public step.

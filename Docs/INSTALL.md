@@ -1,9 +1,8 @@
 # Install Skybridge
 
-> **Not available yet.** No download has been published. These steps are for the signed
-> and notarized disk image, which will appear on the
-> [Releases page](https://github.com/rthomas24/skybridge/releases). Do not install a
-> Skybridge disk image from anywhere else, or one marked LOCAL TEST ONLY.
+Get Skybridge only from its
+[Releases page](https://github.com/rthomas24/skybridge/releases). Do not install a
+Skybridge disk image from anywhere else, or one marked LOCAL TEST ONLY.
 
 You need a Mac with macOS 14 or later. The app is built for both Apple silicon and Intel.
 You do not need Xcode.

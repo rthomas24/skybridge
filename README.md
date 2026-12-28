@@ -78,10 +78,15 @@ Two to six real windows placed side by side, with a control to put them back.
 
 ![The first-open screen with the two permissions](Docs/media/welcome.jpg)
 
-## Run
+## Install
 
-Skybridge needs macOS 14 or later. With Xcode 26 installed, run these commands
-from the project folder.
+Download the disk image from the
+[Releases page](https://github.com/rthomas24/skybridge/releases) and follow the
+[install steps](Docs/INSTALL.md). You need macOS 14 or later, not Xcode.
+
+## Build it yourself
+
+With Xcode 26 installed, run these commands from the project folder.
 
     swift test
     scripts/make-app.sh
