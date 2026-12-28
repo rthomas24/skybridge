@@ -74,7 +74,6 @@ enum PermissionCopy {
 @MainActor
 struct WelcomeAccess: View {
     let skip: () -> Void
-    let demo: () -> Void
     private let guide = DesktopAccessGuide.shared
     @AppStorage(DesktopBackdrop.storageKey) private var backdropChoice = DesktopBackdrop.standard.rawValue
     private var accent: Color { DesktopBackdrop.stored(backdropChoice).accent }
@@ -110,7 +109,6 @@ struct WelcomeAccess: View {
                 HStack(spacing: 24) {
                     Button(showsMore ? "Less information" : "More information") { showsMore.toggle() }
                     Button("Continue without previews", action: skip)
-                    Button("Try the Kyoto demo", action: demo)
                 }.font(.callout.weight(.medium)).foregroundStyle(.secondary)
             }
             .frame(maxWidth: 640).frame(maxWidth: .infinity)

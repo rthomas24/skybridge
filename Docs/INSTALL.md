@@ -44,9 +44,8 @@ The macOS name for this setting mentions audio. Skybridge captures pictures only
 Without it, previews still work, but Skybridge cannot bring one exact window forward,
 arrange windows or list Chrome tabs.
 
-You can also choose **Continue without previews**, or **Try the Kyoto demo**, which uses
-sample data and needs no permission. **Set up** at the top right brings the permissions
-back later. The README explains
+You can also choose **Continue without previews**. **Set up** at the top right brings the
+permissions back later. The README explains
 [what each permission is used for](../README.md#permissions-and-privacy).
 
 ## If a permission does not take effect

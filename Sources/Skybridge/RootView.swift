@@ -6,8 +6,6 @@ import SwiftUI
 struct RootView: View {
     let store: WorkspaceStore
     @State private var session = DesktopSession.shared
-    @State private var trip = TripModel()
-    @State private var demoOrder = ["0","1","2","3"]
     @State private var order: [String] = []
     @State private var focus = false
     @State private var showPermissions = false
@@ -26,10 +24,10 @@ struct RootView: View {
     /// True for the first moments after launch, before the window list has been read.
     @State private var starting = true
     private var needsSetup: Bool {
-        !session.demo && !access.screenRecording && !skippedSetup && shared.isEmpty
+        !access.screenRecording && !skippedSetup && shared.isEmpty
     }
     private var processes: Set<Int32> { Set(apps.map(\.processIdentifier)) }
-    private var browsing: Bool { !session.demo && (live.isEmpty || shelf) }
+    private var browsing: Bool { live.isEmpty || shelf }
     private var selected: [Source] { selection.resolve(in: store.sources, privacy: store.privacy) }
     @State private var dragging: String?
     @State private var offset = CGSize.zero
@@ -51,7 +49,6 @@ struct RootView: View {
             !store.privacy.isExcluded($0) && (map.capture.mode == .fullMap || map.capture.hasPicked($0)) }
     }
     private var ids: [String] {
-        if session.demo { return demoOrder }
         let current = live.map { $0.id.description }
         return order.filter(current.contains) + current.filter { !order.contains($0) }
     }
@@ -75,7 +72,7 @@ struct RootView: View {
                     // even if the system leaves another app active.
                     tools.layoutPriority(1)
                 }
-                if !session.demo { AttentionBar(open: openSignal) }
+                AttentionBar(open: openSignal)
                 if let message = session.issue ?? map.notice ?? store.persistenceWarning {
                     HStack {
                         Text(message)
@@ -83,7 +80,7 @@ struct RootView: View {
                     }.padding(8).background(.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
                 }
                 if needsSetup {
-                    WelcomeAccess(skip: { skippedSetup = true }, demo: { session.demo = true })
+                    WelcomeAccess(skip: { skippedSetup = true })
                 } else if browsing && starting && access.screenRecording && !shelf {
                     VStack(spacing: 12) {
                         ProgressView().controlSize(.large)
@@ -93,13 +90,11 @@ struct RootView: View {
                     AppShelf(apps: apps, sources: store.sources, selection: $selection,
                              store: store, map: map, open: openWindow).disabled(busy)
                 } else {
-                    if !session.demo {
-                        Text("Read-only previews  ·  Click to open the app, or arrange the real windows to work side by side.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
+                    Text("Read-only previews  ·  Click to open the app, or arrange the real windows to work side by side.")
+                        .font(.callout).foregroundStyle(.secondary)
                     canvas
                 }
-                if !session.demo && !needsSetup {
+                if !needsSetup {
                     BrowserTabStrip(compact: false, open: openTab) { preferredScope = .control; showPermissions = true }
                 }
                 if !session.awaitingPickerFocus { tools.layoutPriority(1) }
@@ -164,7 +159,7 @@ struct RootView: View {
                     $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier &&
                         !store.privacy.isExcluded(bundleID: $0.bundleIdentifier)
                 }.sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
-                if (!session.demo || !shared.isEmpty) && !picking { await map.refresh() }
+                if !picking { await map.refresh() }
                 // Tab titles are read only while Skybridge is in use, never while away.
                 if session.screenAway || NSApp.isHidden { BrowserTabs.shared.clear() }
                 else { BrowserTabs.shared.refresh(apps: apps) }
@@ -178,7 +173,7 @@ struct RootView: View {
     /// Previews are on by default: every eligible window joins without a click once
     /// Screen Recording is allowed. Never runs while hidden, stopped or mid-pick.
     private func autoPreview() async {
-        guard !session.demo, !busy, !picking, !session.arranged, !recalling,
+        guard !busy, !picking, !session.arranged, !recalling,
               session.presenting, session.stackView == nil, !NSApp.isHidden, !session.screenAway,
               DesktopAccess.check().screenRecording else { return }
         let additions = auto.additions(in: store.sources, privacy: store.privacy, processes: processes)
@@ -342,23 +337,21 @@ struct RootView: View {
         HStack(spacing: 10) {
             Image(systemName: "square.grid.2x2.fill").font(.title2).foregroundStyle(accent)
             Text("Skybridge").font(.system(size: 19, weight: .semibold))
-            if !session.demo {
-                WorkflowMenu(store: store, windows: browsing ? selected : ordered, choose: { shelf = true }) { windows in
-                    session.expanded = nil
-                    focus = false
-                    selection = WindowGroupSelection()
-                    recalling = false
-                    if windows.allSatisfy({ window in shared.contains { $0.id == window.id } }) {
-                        group = windows.map(\.id)
-                        order = windows.map { $0.id.description }
-                        shelf = false
-                    } else {
-                        selection.toggle(windows)
-                        recalling = true
-                        shelf = true
-                    }
-                }.disabled(busy || picking)
-            }
+            WorkflowMenu(store: store, windows: browsing ? selected : ordered, choose: { shelf = true }) { windows in
+                session.expanded = nil
+                focus = false
+                selection = WindowGroupSelection()
+                recalling = false
+                if windows.allSatisfy({ window in shared.contains { $0.id == window.id } }) {
+                    group = windows.map(\.id)
+                    order = windows.map { $0.id.description }
+                    shelf = false
+                } else {
+                    selection.toggle(windows)
+                    recalling = true
+                    shelf = true
+                }
+            }.disabled(busy || picking)
             Spacer()
             Button { preferredScope = .screen; showPermissions.toggle() } label: {
                 Label(access.screenRecording && access.accessibility ? "Permissions" : "Set up",
@@ -373,32 +366,7 @@ struct RootView: View {
                 Label("Return to Mac", systemImage: "arrow.uturn.backward").padding(.vertical, 9)
             }.help("Stop capture and leave Skybridge (Esc)")
         }
-        .overlay {
-            HStack(spacing: 4) {
-                space("My Mac", false)
-                space("Kyoto demo", true)
-            }.padding(4).desktopGlass(Capsule())
-        }
         .frame(height: 48)
-    }
-
-    private func space(_ name: String, _ demo: Bool) -> some View {
-        let active = demo == session.demo
-        return Button {
-            withAnimation(.easeInOut(duration: 0.22)) {
-                session.demo = demo
-                if !demo { Task { await map.refresh() } }
-                session.expanded = nil
-                focus = false
-                session.issue = nil
-            }
-        } label: {
-            HStack(spacing: 6) {
-                if !demo && !shared.isEmpty { Circle().fill(accent).frame(width: 7, height: 7) }
-                Text(name).font(.system(size: 14, weight: .semibold))
-            }.padding(.horizontal, 17).padding(.vertical, 8)
-                .background(.white.opacity(active ? 0.19 : 0), in: Capsule())
-        }
     }
 
     private var canvas: some View {
@@ -420,7 +388,7 @@ struct RootView: View {
                             if let hit = boxes.firstIndex(where: { $0.contains(value.location) }) {
                                 var next = items
                                 next.swapAt(i, hit)
-                                if session.demo { demoOrder = next } else { order = next }
+                                order = next
                             }
                         })
                     content(id).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -447,10 +415,8 @@ struct RootView: View {
     }
 
     private func chrome(_ id: String) -> some View {
-        let index = Int(id) ?? 0
         let source = live.first { $0.id.description == id }
-        let name = source.map(label)
-            ?? ["Travel print", "Itinerary", "Kyoto station", "Shared expenses"][index]
+        let name = source.map(label) ?? ""
         return HStack(spacing: 10) {
             Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
             Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
@@ -486,10 +452,7 @@ struct RootView: View {
     }
 
     @ViewBuilder private func content(_ id: String) -> some View {
-        if let n = Int(id) {
-            if n == 0 { KyotoPoster().onTapGesture { toggle(id) } }
-            else { TripWindow(index: n, model: trip) }
-        } else if let source = live.first(where: { $0.id.description == id }) {
+        if let source = live.first(where: { $0.id.description == id }) {
             DesktopPreview(source: source, map: map,
                 native: source.binding.flatMap { outlines.frames[$0]?.size },
                 enlarge: session.expanded == id || (focus && ids.first == id)) { openWindow(source) }
@@ -511,7 +474,6 @@ struct RootView: View {
             if let added, !map.capture.isStopped {
                 map.showSources()
                 shelf = false
-                session.demo = false
                 session.expanded = nil
                 if group != nil { group?.append(added) }
                 if !order.contains(added.description) {
@@ -549,7 +511,7 @@ struct RootView: View {
             } else if session.expanded != nil {
                 Button { session.expanded = nil } label: { Label("Show all", systemImage: "square.grid.2x2") }
             } else if !ids.isEmpty {
-                if !session.demo && !session.arranged {
+                if !session.arranged {
                     Button {
                         if let first = ordered.first {
                             stacked = true
@@ -563,23 +525,20 @@ struct RootView: View {
                 }
                 Button {
                     let next = Array(ids.dropFirst()) + ids.prefix(1)
-                    if session.demo { demoOrder = Array(next) } else { order = Array(next) }
+                    order = Array(next)
                 } label: { Label("Rotate", systemImage: "arrow.triangle.2.circlepath") }.disabled(ids.count < 2)
             }
-            if session.demo && shared.isEmpty {
-                Text("Drag a title bar to swap windows").foregroundStyle(.secondary)
-            }
             if !shared.isEmpty {
-                if !session.demo && shared.count > live.count {
+                if shared.count > live.count {
                     Button("All previews (\(shared.count))") {
                         group = nil
                         shelf = false
                         session.expanded = nil
                     }
                 }
-                if !session.demo && !browsing { Button("All windows") { shelf = true } }
+                if !browsing { Button("All windows") { shelf = true } }
                 Button("Stop capture") { auto.stop(); store.stopDesktopPreviews(); group = nil; session.expanded = nil }
-            } else if auto.paused && !session.demo && access.screenRecording {
+            } else if auto.paused && access.screenRecording {
                 Button("Start live previews") {
                     auto.start()
                     Task { await autoPreview() }
@@ -587,7 +546,7 @@ struct RootView: View {
             }
             if session.arranged {
                 Button("Restore windows") { session.restore() }
-            } else if !session.demo && (2...6).contains(browsing ? selected.count : live.count) {
+            } else if (2...6).contains(browsing ? selected.count : live.count) {
                 Button("Arrange windows") {
                     access = DesktopAccess.check()
                     guard access.accessibility else { preferredScope = .control; showPermissions = true; return }

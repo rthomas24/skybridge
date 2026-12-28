@@ -126,8 +126,6 @@ rebuild. Use a real signing identity to keep them.
   not stacking order. Sheets, fixed sizes and ambiguous matches can prevent an
   arrangement or a restore. Restore before quitting, because the undo state is
   kept in memory only.
-- **Kyoto demo** has four interactive sample panes with disposable data, for
-  trying the layout controls without previewing your own windows.
 - **Return to Mac** stops the previews, clears the pictures and hides Skybridge.
 
 ## Permissions and privacy

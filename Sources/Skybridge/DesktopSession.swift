@@ -10,7 +10,6 @@ final class DesktopSession {
     @ObservationIgnored private let tiler = WindowTiler()
     var issue: String?
     var arranged = false
-    var demo = false
     var expanded: String?
     var stackView: SourceStack?
     var presenting: Bool { original != nil }
