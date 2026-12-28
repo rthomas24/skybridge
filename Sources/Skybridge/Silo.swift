@@ -355,6 +355,13 @@ final class LiveSiloSystem: SiloSystem {
         try resolve(source, avoiding: avoiding, attempts: 4)
     }
 
+    /// Accessibility can add the app's name to a title that the window list gives without it,
+    /// as Chrome does: "News - Google Chrome".
+    nonisolated static func same(_ accessible: String?, _ listed: String) -> Bool {
+        guard let accessible else { return false }
+        return accessible == listed || (!listed.isEmpty && accessible.hasPrefix(listed + " - "))
+    }
+
     /// `attempts` above one waits for a window list that trails a window that just moved.
     func resolve(_ source: Source, avoiding: [any SiloHandle], attempts: Int) throws -> any SiloHandle {
         guard let binding = source.binding?.window, let app = NSRunningApplication(processIdentifier: binding.processID),
@@ -382,7 +389,7 @@ final class LiveSiloSystem: SiloSystem {
                 return !taken.contains { CFEqual($0, element) }
             }
             if matches.count > 1, let title = info[kCGWindowName as String] as? String {
-                matches = matches.filter { AX.copy($0, kAXTitleAttribute) as? String == title }
+                matches = matches.filter { Self.same(AX.copy($0, kAXTitleAttribute) as? String, title) }
             }
         }
         guard matches.count == 1, let element = matches.first else {
@@ -394,7 +401,7 @@ final class LiveSiloSystem: SiloSystem {
             throw TileFailure("\(name) is in full screen. Leave full screen to work on it here.")
         }
         AXUIElementSetMessagingTimeout(element, 0.5)
-        return LiveSiloHandle(app: app, application: application, element: element)
+        return LiveSiloHandle(app: app, element: element)
     }
 
     /// Raises one window where it is, without staging it. False when Accessibility is off
@@ -449,11 +456,9 @@ private enum AX {
 final class LiveSiloHandle: SiloHandle {
     let element: AXUIElement
     private let app: NSRunningApplication
-    private let application: AXUIElement
 
-    init(app: NSRunningApplication, application: AXUIElement, element: AXUIElement) {
+    init(app: NSRunningApplication, element: AXUIElement) {
         self.app = app
-        self.application = application
         self.element = element
     }
 
@@ -482,12 +487,35 @@ final class LiveSiloHandle: SiloHandle {
     func raise() {
         AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
         AXUIElementPerformAction(element, kAXRaiseAction as CFString)
-        // The switcher never makes Skybridge the active app, so a cooperative request alone
-        // could be declined.
-        if AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue) != .success {
+        Foreground.bring(app)
+    }
+}
+
+/// Makes another app the front app.
+@MainActor
+enum Foreground {
+    /// The Stack and the switcher never make Skybridge the active app, and macOS declines a
+    /// cooperative request from an app that is not. So the app itself is asked first.
+    static func bring(_ app: NSRunningApplication) {
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, 0.5)
+        if AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue) != .success {
             NSApp?.yieldActivation(to: app)
             app.activate()
         }
+    }
+
+    /// Waits for an app to be in front, and asks once more half way. False if it never is,
+    /// or if `wanted` says that the person has moved on.
+    static func arrives(looks: Int = 40, wanted: () -> Bool, isFront: () -> Bool, again: () -> Void,
+                        pause: () async -> Void = { try? await Task.sleep(for: .milliseconds(25)) }) async -> Bool {
+        for look in 0..<looks {
+            guard wanted() else { return false }
+            if isFront() { return true }
+            if look == looks / 2 { again() }
+            await pause()
+        }
+        return wanted() && isFront()
     }
 }
 

@@ -11,6 +11,8 @@ struct BrowserTab: Identifiable, Equatable {
     let index: Int
     let title: String
     let isSelected: Bool
+    /// Where the tab is, from the upper left corner of its window.
+    var place: CGRect?
     var id: String { "\(processID).\(window).\(index)" }
 }
 
@@ -21,6 +23,7 @@ struct TabStripNode {
     var subrole: String?
     var title: String?
     var selected = false
+    var frame: CGRect?
     var children: () -> [TabStripNode] = { [] }
 }
 
@@ -35,7 +38,7 @@ enum TabStrip {
 
     /// The tabs of one window, in strip order, or none if it has no tab strip. Page
     /// content is never entered: the search stops at the web area.
-    static func tabs(in window: TabStripNode) -> [(title: String, selected: Bool)] {
+    static func tabs(in window: TabStripNode) -> [(title: String, selected: Bool, frame: CGRect?)] {
         var visited = 0
         func search(_ node: TabStripNode, _ depth: Int) -> [TabStripNode]? {
             visited += 1
@@ -51,7 +54,7 @@ enum TabStrip {
         }
         return (search(window, 0) ?? []).map { tab in
             let title = tab.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return (title.isEmpty ? "Untitled tab" : title, tab.selected)
+            return (title.isEmpty ? "Untitled tab" : title, tab.selected, tab.frame)
         }
     }
 }
@@ -63,9 +66,17 @@ enum TabStrip {
 final class BrowserTabs {
     static let shared = BrowserTabs()
     private(set) var tabs: [BrowserTab] = []
+    /// The same tabs in the person's order, for the tab lists.
+    private(set) var rows: [TabRow] = []
     /// True when a supported browser is running but Accessibility is not allowed.
     private(set) var needsAccess = false
 
+    /// The windows the tabs were read from.
+    @ObservationIgnored private(set) var strips: [BrowserStrip] = []
+    /// Called when a reading is done.
+    @ObservationIgnored var afterReading: (() -> Void)?
+
+    @ObservationIgnored private var order = TabOrder()
     @ObservationIgnored private var reading = false
     /// Goes up when the tabs are cleared, so a reading already under way is thrown away.
     @ObservationIgnored private var epoch = 0
@@ -83,28 +94,63 @@ final class BrowserTabs {
         Task {
             let found = await Task.detached(priority: .utility) { Self.read(browsers) }.value
             reading = false
-            if started == epoch { update(found, needsAccess: false) }
+            guard started == epoch else { return }
+            strips = found.strips
+            update(found.tabs, rows: order.follow(found.tabs), needsAccess: false)
+            afterReading?()
         }
     }
 
-    private nonisolated static func read(_ browsers: [(pid: Int32, name: String)]) -> [BrowserTab] {
+    /// A fresh reading of one browser, without showing it.
+    static func readAgain(_ browser: (pid: Int32, name: String)) async -> [BrowserTab] {
+        await Task.detached(priority: .utility) { read([browser]).tabs }.value
+    }
+
+    private nonisolated static func read(_ browsers: [(pid: Int32, name: String)]) -> (tabs: [BrowserTab], strips: [BrowserStrip]) {
         var found: [BrowserTab] = []
+        var strips: [BrowserStrip] = []
         for app in browsers {
             for (number, window) in windows(of: app.pid).enumerated() {
+                let frame = frame(window)
+                if let frame { strips.append(BrowserStrip(processID: app.pid, window: number, frame: frame)) }
                 for (index, tab) in TabStrip.tabs(in: node(window)).enumerated() {
                     found.append(BrowserTab(processID: app.pid, appName: app.name, window: number,
-                                            index: index, title: tab.title, isSelected: tab.selected))
+                                            index: index, title: tab.title, isSelected: tab.selected,
+                                            place: tab.frame.flatMap { tab in
+                                                frame.map { tab.offsetBy(dx: -$0.minX, dy: -$0.minY) }
+                                            }))
                 }
             }
         }
-        return found
+        return (found, strips)
     }
 
-    func clear() { epoch += 1; update([], needsAccess: false) }
+    func clear() { epoch += 1; strips = []; TabIcons.shared.clear(); update([], needsAccess: false) }
 
-    private func update(_ next: [BrowserTab], needsAccess access: Bool) {
+    /// The person dragged a tab to another place in the list. The browser keeps its own order.
+    func reorder(_ keys: [Int]) {
+        order.arrange(keys)
+        rows = Reorder.sort(rows, by: keys, key: \.id)
+    }
+
+    /// Clearing the list keeps the person's order, for when the tabs are read again.
+    private func update(_ next: [BrowserTab], rows ordered: [TabRow] = [], needsAccess access: Bool) {
         if tabs != next { tabs = next }
+        if rows != ordered { rows = ordered }
         if needsAccess != access { needsAccess = access }
+    }
+
+    /// Where a tab is now, given the titles in each window. Browsers list their front
+    /// window first, so a tab's place changes when another window comes forward. A tab that
+    /// is not where it was is found by its title, if only one tab has it.
+    nonisolated static func locate(_ tab: BrowserTab, in titles: [[String]]) -> (window: Int, index: Int)? {
+        func same(_ title: String) -> Bool { title == tab.title || (title.isEmpty && tab.title == "Untitled tab") }
+        if titles.indices.contains(tab.window), titles[tab.window].indices.contains(tab.index),
+           same(titles[tab.window][tab.index]) { return (tab.window, tab.index) }
+        let matches = titles.enumerated().flatMap { window, row in
+            row.indices.filter { same(row[$0]) }.map { (window: window, index: $0) }
+        }
+        return matches.count == 1 ? matches[0] : nil
     }
 
     /// Selects the tab and brings its window forward. The tab is looked up again and must
@@ -112,19 +158,20 @@ final class BrowserTabs {
     func activate(_ tab: BrowserTab) -> Bool {
         guard AXIsProcessTrusted() else { return false }
         let windows = Self.windows(of: tab.processID)
-        guard windows.indices.contains(tab.window) else { return false }
-        let window = windows[tab.window]
-        guard let strip = Self.tabElements(in: window), strip.indices.contains(tab.index) else { return false }
-        let element = strip[tab.index]
-        let title = (Self.string(element, kAXTitleAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard title == tab.title || (title.isEmpty && tab.title == "Untitled tab") else { return false }
-        guard AXUIElementPerformAction(element, kAXPressAction as CFString) == .success else { return false }
-        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-        if let app = NSRunningApplication(processIdentifier: tab.processID) {
-            // Hand the foreground over explicitly; activation is cooperative.
-            NSApp.yieldActivation(to: app)
-            app.activate()
+        let strips = windows.map { Self.tabElements(in: $0) ?? [] }
+        let titles = strips.map { strip in
+            strip.map { (Self.string($0, kAXTitleAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         }
+        guard let place = Self.locate(tab, in: titles) else { return false }
+        let window = windows[place.window]
+        guard AXUIElementPerformAction(strips[place.window][place.index], kAXPressAction as CFString) == .success
+        else { return false }
+        if (Self.copy(window, kAXMinimizedAttribute) as? NSNumber)?.boolValue == true {
+            AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+        AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        if let app = NSRunningApplication(processIdentifier: tab.processID) { Foreground.bring(app) }
         return true
     }
 
@@ -145,6 +192,7 @@ final class BrowserTabs {
             role: role, subrole: string(element, kAXSubroleAttribute),
             title: isTab ? string(element, kAXTitleAttribute) : nil,
             selected: isTab && (copy(element, kAXValueAttribute) as? NSNumber)?.boolValue == true,
+            frame: isTab ? frame(element) : nil,
             children: { (copy(element, kAXChildrenAttribute) as? [AXUIElement] ?? []).map(node) })
     }
 
@@ -174,12 +222,20 @@ final class BrowserTabs {
         return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
     }
 
+    private nonisolated static func frame(_ element: AXUIElement) -> CGRect? {
+        var rect = CGRect.zero
+        guard let value = copy(element, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID(),
+              AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cgRect, &rect) else { return nil }
+        return rect
+    }
+
     private nonisolated static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         copy(element, attribute) as? String
     }
 }
 
-/// Every open tab as a one-click button. A wrapping strip in the main view and in Stack.
+/// Every open tab as a one-click button: a strip in the main view, and in Stack a list that
+/// the person can drag into another order.
 struct BrowserTabStrip: View {
     let compact: Bool
     let open: (BrowserTab) -> Void
@@ -193,26 +249,36 @@ struct BrowserTabStrip: View {
                     .font(.callout.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 7)
                     .background(.white.opacity(0.1), in: Capsule())
             }.buttonStyle(.plain)
-        } else if !model.tabs.isEmpty {
-            ScrollView(compact ? .vertical : .horizontal, showsIndicators: false) {
-                if compact {
-                    VStack(spacing: 4) { ForEach(model.tabs) { chip($0) } }
-                } else {
+        } else if !model.rows.isEmpty {
+            if compact {
+                GeometryReader { proxy in
+                    ReorderList(items: model.rows, frames: Self.frames(count: model.rows.count, width: proxy.size.width),
+                                size: proxy.size, scrolls: true, indicators: false, moved: model.reorder) { row, clicks in
+                        chip(row.tab) { clicks.click { open(row.tab) } }
+                    }
+                }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        Label("\(model.tabs.count) tabs", systemImage: "rectangle.stack")
+                        Label("\(model.rows.count) tabs", systemImage: "rectangle.stack")
                             .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-                        ForEach(model.tabs) { chip($0) }
+                        ForEach(model.rows) { row in chip(row.tab) { open(row.tab) } }
                     }.padding(.horizontal, 2)
                 }
+                .frame(maxHeight: 34)
             }
-            .frame(maxHeight: compact ? .infinity : 34)
         }
     }
 
-    func chip(_ tab: BrowserTab) -> some View {
-        Button { open(tab) } label: {
+    /// One row of 28 points for each tab, 4 apart.
+    static func frames(count: Int, width: CGFloat) -> [CGRect] {
+        (0..<count).map { CGRect(x: 0, y: CGFloat($0) * 32, width: width, height: 28) }
+    }
+
+    func chip(_ tab: BrowserTab, press: @escaping () -> Void) -> some View {
+        Button(action: press) {
             HStack(spacing: 6) {
-                if let icon = AppIcons.shared.icon(processID: tab.processID, name: tab.appName) {
+                if let icon = TabIcons.shared.icon(for: tab) ?? AppIcons.shared.icon(processID: tab.processID, name: tab.appName) {
                     AppIcon(image: icon, size: 16)
                 } else {
                     Image(systemName: "globe").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 16)

@@ -13,6 +13,9 @@ struct SourceStack: View {
     var unconfirmed = false
     /// False while a saved subset is shown, so other previews do not join it.
     var includesNewWindows = true
+    /// The person's order, read afresh each time, and where a new one goes after a drag.
+    var order: () -> [String] = { [] }
+    var reorder: ([String]) -> Void = { _ in }
     let open: (Source) -> Void
     var openTab: (BrowserTab) -> Void = { _ in }
     let back: () -> Void
@@ -46,15 +49,17 @@ struct SourceStack: View {
     }
 
     /// The group as opened, without windows that have closed since, plus windows that
-    /// started previewing since. A minimized or hidden window is still open and stays.
+    /// started previewing since, in the person's order. A minimized or hidden window is
+    /// still open and stays.
     var members: [Source] {
         var result = sources.filter { connected($0) != nil }
-        guard includesNewWindows, !map.capture.isStopped else { return result }
-        for source in store.sources where source.binding != nil && source.pixelConsent == .pixelsAllowed
-            && !store.privacy.isExcluded(source) && !result.contains(where: { $0.id == source.id }) {
-            result.append(source)
+        if includesNewWindows, !map.capture.isStopped {
+            for source in store.sources where source.binding != nil && source.pixelConsent == .pixelsAllowed
+                && !store.privacy.isExcluded(source) && !result.contains(where: { $0.id == source.id }) {
+                result.append(source)
+            }
         }
-        return result
+        return Reorder.sort(result, by: order()) { $0.id.description }
     }
 
     var body: some View {
@@ -70,18 +75,8 @@ struct SourceStack: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else { GeometryReader { proxy in
                 let layout = Self.cells(count: items.count, in: proxy.size)
-                let grid = ZStack(alignment: .topLeading) {
-                    ForEach(Array(items.prefix(layout.frames.count).enumerated()), id: \.element.id) { index, original in
-                        let box = layout.frames[index]
-                        cell(original)
-                            .frame(width: max(1, box.width), height: max(1, box.height))
-                            .offset(x: box.minX, y: box.minY)
-                    }
-                }
-                .frame(width: proxy.size.width,
-                       height: layout.scrolls ? (layout.frames.last?.maxY ?? 0) : proxy.size.height,
-                       alignment: .topLeading)
-                if layout.scrolls { ScrollView { grid } } else { grid }
+                ReorderList(items: items, frames: layout.frames, size: proxy.size, scrolls: layout.scrolls,
+                            moved: { reorder($0.map(\.description)) }, cell: cell)
             }
             .padding(.horizontal, 8).padding(.bottom, 8) }
             if !BrowserTabs.shared.tabs.isEmpty {
@@ -104,17 +99,17 @@ struct SourceStack: View {
         return source
     }
 
-    @ViewBuilder private func cell(_ original: Source) -> some View {
-        if let source = connected(original) { live(source) }
+    @ViewBuilder private func cell(_ original: Source, clicks: ReorderClicks) -> some View {
+        if let source = connected(original) { live(source, clicks) }
     }
 
-    private func live(_ source: Source) -> some View {
+    private func live(_ source: Source, _ clicks: ReorderClicks) -> some View {
         let selected = current == source.id
         let hidden = store.sourcesHidden || map.capture.isStopped || !store.privacy.mayShowPixels(of: source)
         let title = WindowLabel.name(for: source, among: store.sources, policy: store.privacy, hidden: hidden)
         let edge = RoundedRectangle(cornerRadius: 13)
         return Button {
-            if let latest = connected(source) { open(latest) }
+            clicks.click { if let latest = connected(source) { open(latest) } }
         } label: {
             ZStack(alignment: .bottom) {
                 Color.black.opacity(0.32)

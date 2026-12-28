@@ -65,7 +65,7 @@ import Testing
                         open: { _ in }, back: {}).frame(width: 300, height: 480)
             ForEach([true, false], id: \.self) { on in
                 strip.chip(BrowserTab(processID: first.processIdentifier, appName: first.localizedName ?? "", window: 0,
-                                      index: on ? 0 : 1, title: "A page with a long title in a tab", isSelected: on))
+                                      index: on ? 0 : 1, title: "A page with a long title in a tab", isSelected: on)) {}
             }
         }.frame(width: 300, height: 560).background(.black)
             .foregroundStyle(.white).environment(\.colorScheme, .dark)

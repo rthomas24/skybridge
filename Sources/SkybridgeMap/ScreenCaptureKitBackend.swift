@@ -242,10 +242,23 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
         Task { try? await stream.stopCapture() }
     }
 
+    private static func currentSize(_ windowID: UInt32) -> CGSize? {
+        let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]])?.first
+        return (info?[kCGWindowBounds as String] as? NSDictionary)
+            .flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.size
+    }
+
     func captureStill(
         of target: CaptureTarget, mode: CaptureMode, maxPixelSize: CGSize
     ) async throws -> CGImage {
-        let filter = try await filter(for: target, mode: mode)
+        var filter = try await filter(for: target, mode: mode)
+        // The kept window description goes out of date when the window is resized, and a
+        // picture taken with it has the old shape.
+        if mode == .fullMap, let size = Self.currentSize(target.binding.windowID),
+           abs(size.width - filter.contentRect.width) > 1 || abs(size.height - filter.contentRect.height) > 1 {
+            try await refreshShareableWindows()
+            filter = try await self.filter(for: target, mode: mode)
+        }
         try Task.checkCancellation()
         let configuration = ScreenCaptureKitBackend.configuration(for: filter, fitting: maxPixelSize)
         return try await SCScreenshotManager.captureImage(

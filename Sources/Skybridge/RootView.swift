@@ -6,7 +6,11 @@ import SwiftUI
 struct RootView: View {
     let store: WorkspaceStore
     @State private var session = DesktopSession.shared
-    @State private var order: [String] = []
+    /// Shared with the Stack, where the person can drag windows into another order.
+    private var order: [String] {
+        get { session.order }
+        nonmutating set { session.order = newValue }
+    }
     @State private var focus = false
     @State private var showPermissions = false
     @State private var access = DesktopAccess.check()
@@ -189,7 +193,7 @@ struct RootView: View {
                 if !picking { await PerfBench.time("refresh") { await map.refresh() } }
                 // Tab titles are read only while Skybridge is in use, never while away.
                 if session.screenAway || NSApp.isHidden { BrowserTabs.shared.clear() }
-                else { PerfBench.time("tabs") { BrowserTabs.shared.refresh(apps: apps) } }
+                else { BrowserTabs.shared.afterReading = readTabIcons; PerfBench.time("tabs") { BrowserTabs.shared.refresh(apps: apps) } }
                 await autoPreview()
                 if tick >= 2 || !live.isEmpty { starting = false }
                 windowsChanged = await idle()
@@ -278,6 +282,7 @@ struct RootView: View {
         session.issue = nil
         Attention.shared.acknowledge(source)
         if session.silo.active {
+            opening = nil
             session.silo.select(current)
             PerfBench.shared?.opened(session.silo.current == binding.window ? .inFront : .unconfirmed)
             return
@@ -348,6 +353,7 @@ struct RootView: View {
     private func stackPanel(current: SourceID?, unconfirmed: Bool = false) -> SourceStack {
         SourceStack(store: store, map: map, sources: ordered, current: current,
                     unconfirmed: unconfirmed, includesNewWindows: group == nil,
+                    order: { session.order }, reorder: reorder,
                     open: openWindow, openTab: openTab, back: {
                         opening = nil
                         stacked = false
@@ -355,13 +361,16 @@ struct RootView: View {
                     })
     }
 
+    /// The person dragged a window to another place in the Stack.
+    private func reorder(_ windows: [String]) {
+        session.order = Reorder.refill(session.order, with: windows)
+    }
+
     /// Leaves the grid for another app: the Stack if it is on, otherwise the button back.
     private func stepBack(on screen: NSScreen?) {
         guard session.stackOn, !live.isEmpty else { session.offerReturn(on: screen); return }
         stacked = true
-        let system = LiveSiloSystem()
-        session.offerReturn(on: screen, stack: stackPanel(
-            current: sourceOnStage(SiloStep.top(system.rows(), frontPID: system.frontPID))))
+        session.offerReturn(on: screen, stack: stackPanel(current: frontSource()))
     }
 
     /// Going to another app from the grid brings back a Stack that was on. System prompts
@@ -396,6 +405,7 @@ struct RootView: View {
             // Read afresh: moving a window to this display changes its binding.
             SourceStack(store: store, map: map, sources: sources.compactMap { store.source($0.id) },
                         current: sourceOnStage(silo.current), includesNewWindows: everything,
+                        order: { session.order }, reorder: reorder,
                         open: openWindow, openTab: openTab, back: { session.show() })
         }
     }
@@ -435,17 +445,68 @@ struct RootView: View {
         Attention.shared.acknowledge(tab)
         session.issue = nil
         let screen = session.window?.screen
-        let inStack = session.stackView != nil || session.silo.active
+        let inside = session.silo.active
+        let inStack = session.stackView != nil
         guard BrowserTabs.shared.activate(tab) else {
             session.issue = "Couldn’t switch to that tab. It may have closed or moved."
             BrowserTabs.shared.refresh(apps: apps)
             return
         }
-        if !inStack {
-            session.leave()
-            stepBack(on: screen)
+        // This also calls off a window that is still on its way to the front.
+        let request = UUID()
+        opening = request
+        if !inside && !inStack { session.leave() }
+        Task {
+            let arrived = await Foreground.arrives(
+                wanted: { opening == request && !NSApp.isHidden && (!inside || session.silo.active) },
+                isFront: { NSWorkspace.shared.frontmostApplication?.processIdentifier == tab.processID },
+                again: { NSRunningApplication(processIdentifier: tab.processID).map(Foreground.bring) })
+            BrowserTabs.shared.refresh(apps: apps)
+            // The window list trails the switch by a moment, and the Stack is marked from it.
+            if arrived, !inside { try? await Task.sleep(for: .milliseconds(150)) }
+            guard opening == request else { return }
+            opening = nil
+            guard !NSApp.isHidden else { return }
+            // The switcher follows the front window by itself. The Stack is marked afresh.
+            if inside {
+                guard session.silo.active else { return }
+            } else if inStack, stacked, session.stackView != nil {
+                session.offerReturn(on: screen, stack: stackPanel(current: frontSource()))
+            } else if !inStack {
+                stepBack(on: screen)
+            }
+            if !arrived { session.issue = "The tab is selected, but " + tab.appName + " did not come to the front." }
         }
-        BrowserTabs.shared.refresh(apps: apps)
+    }
+
+    /// Websites' icons for the tab lists, cut from pictures of the browser windows shown here.
+    private func readTabIcons() {
+        guard !store.sourcesHidden, !map.capture.isStopped, !session.screenAway else { TabIcons.shared.clear(); return }
+        let browsers = BrowserTabs.shared.strips
+        // Only Chrome's own layout is known.
+        let chrome = Set(apps.filter { $0.bundleIdentifier?.hasPrefix("com.google.Chrome") == true }.map(\.processIdentifier))
+        let strips = browsers.filter { chrome.contains($0.processID) }
+        guard !strips.isEmpty else { return }
+        let tabs = BrowserTabs.shared.tabs
+        let sources = store.sources.filter { $0.binding != nil && store.privacy.mayShowPixels(of: $0) }
+        let capture = map.capture
+        Task {
+            await TabIcons.shared.look(
+                tabs: tabs, strips: strips, sources: sources, windows: LiveSiloSystem().neighbors(),
+                picture: { try? await capture.captureStill(of: $0).image },
+                reread: {
+                    var all: [BrowserTab] = []
+                    for pid in Set(strips.map(\.processID)) {
+                        all += await BrowserTabs.readAgain((pid, tabs.first { $0.processID == pid }?.appName ?? ""))
+                    }
+                    return all
+                })
+        }
+    }
+
+    private func frontSource() -> SourceID? {
+        let system = LiveSiloSystem()
+        return sourceOnStage(SiloStep.top(system.rows(), frontPID: system.frontPID))
     }
 
     private func validatedRequest(_ requested: [Source]) -> [Source]? {
