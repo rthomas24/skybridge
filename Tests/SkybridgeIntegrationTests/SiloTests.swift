@@ -162,6 +162,26 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         #expect(a.rect == original)
     }
 
+    /// Seen live with a print dialog that was open before its window came on stage: closing it
+    /// put the window back in its old place, partly under the switcher.
+    @Test func aWindowMovedBackByAClosingDialogReturnsToTheStage() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11)
+        let original = a.rect
+        desktop.order.insert(50, at: 0)
+        let (silo, _) = start(desktop, [a])
+        silo.check()
+        #expect(stage.contains(a.rect))
+        desktop.order.removeAll { $0 == 50 }
+        silo.check()
+        // macOS moves it only after the dialog has gone.
+        a.rect = original
+        silo.check()
+        #expect(stage.contains(a.rect))
+        silo.end()
+        #expect(a.rect == original)
+    }
+
     @Test func dialogsStayOnTheStageButOldWindowsDoNot() {
         let desktop = FakeDesktop()
         let sibling = desktop.add(1, 12), a = desktop.add(1, 11)

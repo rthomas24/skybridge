@@ -145,9 +145,12 @@ final class Silo {
     @ObservationIgnored private var stage = CGRect.zero
     @ObservationIgnored private var known: Set<UInt32> = []
     @ObservationIgnored private var previousTop: WindowBinding?
-    /// The windows on screen when the current one refused to move. macOS holds a window
-    /// still while it has a dialog, so try again once that list changes.
-    @ObservationIgnored private var heldBy: Set<UInt32>?
+    /// The windows on screen at the last look, and how many more looks to spend on putting the
+    /// current window back on the stage. A dialog can hold its window still, and when one
+    /// closes macOS can return the window to where it was before, a moment later.
+    @ObservationIgnored private var seen: Set<UInt32> = []
+    @ObservationIgnored private var placing = 0
+    private static let placingLooks = 10
     @ObservationIgnored private var watcher: Task<Void, Never>?
     @ObservationIgnored private var observer: NSObjectProtocol?
 
@@ -178,7 +181,7 @@ final class Silo {
         arriving = 0
         current = nil
         previousTop = nil
-        heldBy = nil
+        placing = 0
         message = nil
     }
 
@@ -217,7 +220,8 @@ final class Silo {
         }
         // One read of the window order serves both.
         let rows = PerfBench.time("silo.rows") { Set(system.rows().map(\.id)) }
-        heldBy = isHeld(binding) ? rows : nil
+        seen = rows
+        placing = 0
         known = rows.subtracting([binding.windowID])
         current = binding
         previousTop = binding
@@ -236,7 +240,7 @@ final class Silo {
     }
 
     /// True if the window is still exactly where it was, and that is not on the stage.
-    private func isHeld(_ binding: WindowBinding) -> Bool {
+    private func isBackInPlace(_ binding: WindowBinding) -> Bool {
         guard let item = staged[binding], let frame = item.handle.frame else { return false }
         return TileGrid.matches(frame, item.original) && !stage.contains(frame)
     }
@@ -245,9 +249,14 @@ final class Silo {
     func check() {
         guard active, let surface, surface.isOnActiveSpace else { return }
         let rows = system.rows()
-        if let held = heldBy, let current, held != Set(rows.map(\.id)) {
-            if isHeld(current), let item = staged[current] { putOnStage(item.handle, item.original) }
-            heldBy = isHeld(current) ? Set(rows.map(\.id)) : nil
+        let ids = Set(rows.map(\.id))
+        if ids != seen {
+            seen = ids
+            placing = Self.placingLooks
+        }
+        if placing > 0, let current {
+            placing -= 1
+            if isBackInPlace(current), let item = staged[current] { putOnStage(item.handle, item.original) }
         }
         let top = SiloStep.top(rows, frontPID: system.frontPID)
         if arriving > 0, let current, rows.contains(where: { $0.binding == current }) {
