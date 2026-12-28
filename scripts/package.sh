@@ -74,7 +74,7 @@ preflight() {
     fi
 
     # Without it, people who install this version could never update from inside the app.
-    if [ "$(tr -d '[:space:]' < "$PUBLIC_KEY" 2>/dev/null | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = 32 ]; then
+    if [ -f "$PUBLIC_KEY" ] && [ "$(tr -d '[:space:]' < "$PUBLIC_KEY" | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = 32 ]; then
         echo "ok       update key: $PUBLIC_KEY"
     else
         missing "the public half of the update-signing key in $PUBLIC_KEY. See Docs/RELEASING.md."
@@ -129,7 +129,8 @@ check_app() { # app, bundle id. True for release and local builds alike.
         | grep -vE '^(/usr/lib/|/System/Library/|@rpath/Sparkle\.framework/)'; then
         fail "the app links the libraries above, which are not part of macOS."
     fi
-    otool -l "$bin" | grep -q '@executable_path/../Frameworks' || fail "the app would not find Sparkle."
+    info="$(otool -l "$bin")"
+    grep -q '@executable_path/../Frameworks' <<<"$info" || fail "the app would not find Sparkle."
     for arch in arm64 x86_64; do
         lipo "$1/Contents/Frameworks/Sparkle.framework/Sparkle" -verify_arch "$arch" || fail "Sparkle has no $arch code."
     done
