@@ -210,8 +210,25 @@ final class DesktopSession {
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(nil)
         }
+        fitGrid()
         // The grid covers the display again, so windows go back out of sight.
         if let problem = PerfBench.time("show.siloEnd", { silo.end() }) { issue = problem }
+    }
+
+    @ObservationIgnored private var fitting: Task<Void, Never>?
+
+    /// While the menu bar still shows, macOS moves a window that covers the display down below
+    /// it, and leaves it there once the bar has hidden. Fill the display again until it stays.
+    private func fitGrid() {
+        fitting?.cancel()
+        fitting = Task { [weak self] in
+            await GridFit.settle {
+                guard let self, let window = self.window, let screen = window.screen, self.presenting,
+                      self.stackView == nil, !self.arranged, !self.silo.active, !self.awaitingPickerFocus,
+                      !NSApp.isHidden else { return nil }
+                return (window.frame, screen.frame)
+            } set: { self?.window?.setFrame($0, display: true) }
+        }
     }
 
     /// The display and the part clear of the menu bar and Dock, measured before the grid
@@ -252,6 +269,8 @@ final class DesktopSession {
         awaitingPickerFocus = false
         pickerReturn?.cancel()
         pickerReturn = nil
+        fitting?.cancel()
+        fitting = nil
         if let before = bars.finish() { NSApp.presentationOptions = before }
     }
 
@@ -361,6 +380,23 @@ final class DesktopSession {
         AppDelegate.store?.stopCaptureAndPurge()
         leave()
         NSApp.hide(nil)
+    }
+}
+
+enum GridFit {
+    /// Looks often at first, because the menu bar usually hides within a few frames, then for
+    /// about two seconds in case macOS is slow or moves the window once more.
+    static let looks: [Duration] = Array(repeating: .milliseconds(16), count: 20)
+        + Array(repeating: .milliseconds(100), count: 17)
+
+    /// `read` returns the window's frame and the wanted one, or nil once the grid is gone.
+    @MainActor static func settle(looks: [Duration] = looks, read: () -> (now: CGRect, wanted: CGRect)?,
+                                  set: (CGRect) -> Void) async {
+        for look in looks {
+            do { try await Task.sleep(for: look) } catch { return }
+            guard let frame = read() else { return }
+            if frame.now != frame.wanted { set(frame.wanted) }
+        }
     }
 }
 

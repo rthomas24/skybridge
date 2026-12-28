@@ -45,4 +45,29 @@ import Testing
         #expect(before == [] && !bars.hidden)
         #expect(bars.finish() == nil)
     }
+
+    /// Seen live after "Back to grid": macOS kept the grid below a menu bar that was about to
+    /// hide, so a strip of desktop showed on top and the bottom 30 points were off screen.
+    @MainActor @Test func theGridFillsTheDisplayOnceTheMenuBarHasHidden() async {
+        let below = display.offsetBy(dx: 0, dy: -30), short = Array(repeating: Duration.milliseconds(1), count: 8)
+        var frame = below, barShows = true, sets = 0, reads = 0
+        await GridFit.settle(looks: short) {
+            reads += 1
+            if reads == 4 { barShows = false }
+            // Moved down once more, late.
+            if reads == 6 { frame = below }
+            return (frame, display)
+        } set: { wanted in
+            sets += 1
+            frame = barShows ? below : wanted
+        }
+        #expect(frame == display && reads == 8)
+        // Not touched while it already fits.
+        #expect(sets == 5)
+
+        // Leaving the grid ends it, so Stack keeps its own frame.
+        var looksAfterLeaving = 0
+        await GridFit.settle(looks: short) { looksAfterLeaving += 1; return nil } set: { _ in Issue.record("moved") }
+        #expect(looksAfterLeaving == 1)
+    }
 }
