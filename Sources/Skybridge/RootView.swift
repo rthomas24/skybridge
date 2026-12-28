@@ -36,7 +36,11 @@ struct RootView: View {
 
     private var map: MapModel { MapFeature.model(for: store)! }
     @State private var group: [SourceID]?
-    @State private var recalling = false
+    /// The saved workspace `group` came from.
+    @State private var workspace: UUID?
+    /// A workspace waiting for the person to start its previews.
+    @State private var recalling: UUID?
+    @State private var editor: WorkspaceEdit?
     private var live: [Source] {
         guard let group else { return shared }
         return shared.filter { group.contains($0.id) }
@@ -213,7 +217,7 @@ struct RootView: View {
     /// Previews are on by default: every eligible window joins without a click once
     /// Screen Recording is allowed. Never runs while hidden, stopped or mid-pick.
     private func autoPreview() async {
-        guard !busy, !picking, !session.arranged, !recalling,
+        guard !busy, !picking, !session.arranged, recalling == nil,
               session.presenting || session.silo.active, session.stackView == nil, !NSApp.isHidden, !session.screenAway,
               DesktopAccess.check().screenRecording else { return }
         let additions = auto.additions(in: store.sources, privacy: store.privacy, processes: processes)
@@ -243,7 +247,11 @@ struct RootView: View {
             showPermissions = true
             return
         }
-        let requested = selected
+        startPreviews(selected, workspace: recalling)
+    }
+
+    /// Previews these windows. With a workspace they become the group on show.
+    private func startPreviews(_ requested: [Source], workspace opened: UUID?) {
         busy = true
         session.issue = nil
         Task {
@@ -254,9 +262,12 @@ struct RootView: View {
             for window in windows { store.setPixelConsent(.pixelsAllowed, for: window.id) }
             map.showSources()
             map.storeChanged()
-            if recalling { group = windows.map(\.id) }
+            if let opened {
+                group = windows.map(\.id)
+                workspace = opened
+            }
             else if group != nil { group = (live + windows).map(\.id) }
-            recalling = false
+            recalling = nil
             let first = windows.map { $0.id.description }
             order = first + ids.filter { !first.contains($0) }
             selection = WindowGroupSelection()
@@ -373,7 +384,7 @@ struct RootView: View {
             let front = NSWorkspace.shared.frontmostApplication
             guard StackReturn.applies(
                 on: session.stackOn, onGrid: session.presenting && session.stackView == nil && !session.silo.active,
-                busy: picking || opening != nil || session.arranged || session.awaitingPickerFocus
+                busy: picking || editor != nil || opening != nil || session.arranged || session.awaitingPickerFocus
                     || session.screenAway || NSApp.isHidden || map.capture.isStopped,
                 skybridgeInFront: NSApp.isActive,
                 ordinaryAppInFront: front?.activationPolicy == .regular
@@ -469,38 +480,78 @@ struct RootView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Image(systemName: "square.grid.2x2.fill").font(.title2).foregroundStyle(accent)
-            Text("Skybridge").font(.system(size: 19, weight: .semibold))
-            WorkflowMenu(store: store, windows: browsing ? selected : ordered, choose: { shelf = true }) { windows in
-                session.expanded = nil
-                focus = false
-                selection = WindowGroupSelection()
-                recalling = false
-                if windows.allSatisfy({ window in shared.contains { $0.id == window.id } }) {
-                    group = windows.map(\.id)
-                    order = windows.map { $0.id.description }
-                    shelf = false
-                } else {
-                    selection.toggle(windows)
-                    recalling = true
-                    shelf = true
-                }
-            }.disabled(busy || picking)
+            SkybridgeLogo(size: 36)
+            Text("Skybridge").font(.system(size: 19, weight: .semibold)).fixedSize()
+            if !needsSetup {
+                WorkspaceBar(store: store, active: group == nil ? nil : workspace, showsAll: group == nil,
+                             accent: accent,
+                             create: { editor = WorkspaceEdit(chosen: browsing ? selected : []) },
+                             open: openWorkspace, edit: editWorkspace,
+                             remove: { entry in
+                                 WorkflowLibrary.shared.remove(entry.id)
+                                 if workspace == entry.id || recalling == entry.id { showAll() }
+                             }, showAll: showAll)
+                    .padding(.leading, 10).layoutPriority(1).disabled(busy || picking)
+            }
             Spacer()
             Button { preferredScope = .screen; showPermissions.toggle() } label: {
                 Label(access.screenRecording && access.accessibility ? "Permissions" : "Set up",
                       systemImage: access.screenRecording && access.accessibility ? "checkmark.shield" : "hand.raised")
                     .padding(.horizontal, 13).padding(.vertical, 9).desktopGlass(Capsule())
             }
+            .fixedSize()
             .popover(isPresented: $showPermissions) {
                 DesktopPermissions(preferred: preferredScope).buttonStyle(.automatic)
             }
             Divider().frame(height: 18).padding(.horizontal, 6)
             Button { session.exit() } label: {
                 Label("Return to Mac", systemImage: "arrow.uturn.backward").padding(.vertical, 9)
-            }.help("Stop capture and leave Skybridge (Esc)")
+            }.fixedSize().help("Stop capture and leave Skybridge (Esc)")
         }
         .frame(height: 48)
+        .sheet(item: $editor) { edit in
+            WorkspaceEditor(store: store, map: map, apps: apps, library: .shared, edit: edit, saved: openWorkspace)
+        }
+    }
+
+    /// Back to every preview, whatever group was on show.
+    private func showAll() {
+        group = nil
+        workspace = nil
+        recalling = nil
+        shelf = false
+        session.expanded = nil
+    }
+
+    private func editWorkspace(_ entry: WorkflowLibrary.Entry) {
+        editor = WorkspaceEdit(entry: entry, chosen: WorkflowLibrary.shared.resolve(entry, in: store))
+    }
+
+    /// One click shows the windows of a workspace, and only those. After a restart nothing
+    /// is known about them, so it asks for them again instead.
+    private func openWorkspace(_ entry: WorkflowLibrary.Entry) {
+        let windows = WorkflowLibrary.shared.resolve(entry, in: store)
+        guard !windows.isEmpty else { return editWorkspace(entry) }
+        session.expanded = nil
+        focus = false
+        selection = WindowGroupSelection()
+        recalling = nil
+        let closed = entry.count - windows.count
+        session.issue = closed == 0 ? nil
+            : "\(closed) of the \(entry.count) windows in \(entry.name) closed. Edit the workspace to change its windows."
+        if windows.allSatisfy({ window in shared.contains { $0.id == window.id } }) {
+            group = windows.map(\.id)
+            workspace = entry.id
+            order = windows.map { $0.id.description }
+            shelf = false
+        } else if access.screenRecording, !auto.paused {
+            startPreviews(windows, workspace: entry.id)
+        } else {
+            // Previews are off, and opening a workspace does not turn them on by itself.
+            selection.toggle(windows)
+            recalling = entry.id
+            shelf = true
+        }
     }
 
     private var canvas: some View {
@@ -634,7 +685,7 @@ struct RootView: View {
     private var tools: some View {
         HStack(spacing: 18) {
             if browsing {
-                if !live.isEmpty { Button("Back to previews") { shelf = false } }
+                if !live.isEmpty { Button("Back to previews") { shelf = false; recalling = nil } }
                 if selected.isEmpty && !needsSetup {
                     Text("Check windows to preview or arrange them").foregroundStyle(.secondary)
                 }
@@ -642,7 +693,7 @@ struct RootView: View {
                     Button(busy ? "Starting…" : "Preview selected (\(selected.count))") {
                         previewSelected()
                     }.disabled(busy || picking)
-                    Button("Clear") { selection = WindowGroupSelection() }
+                    Button("Clear") { selection = WindowGroupSelection(); recalling = nil }
                 }
             } else if session.expanded != nil {
                 Button { session.expanded = nil } label: { Label("Show all", systemImage: "square.grid.2x2") }
@@ -671,17 +722,14 @@ struct RootView: View {
             }
             if !shared.isEmpty {
                 if shared.count > live.count {
-                    Button("All previews (\(shared.count))") {
-                        group = nil
-                        shelf = false
-                        session.expanded = nil
-                    }
+                    Button("All previews (\(shared.count))") { showAll() }
                 }
                 if !browsing { Button("All windows") { shelf = true } }
                 Button("Stop capture") { session.stackOn = false; auto.stop(); store.stopDesktopPreviews(); group = nil; session.expanded = nil }
             } else if auto.paused && access.screenRecording {
                 Button("Start live previews") {
                     auto.start()
+                    recalling = nil
                     Task { await autoPreview() }
                 }.disabled(busy || picking)
             }

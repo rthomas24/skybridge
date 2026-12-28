@@ -94,7 +94,8 @@ icons belong to their owners, who have no connection to Skybridge and do not end
 - **Browser tabs.** Every open Chrome tab is listed by title, in the grid and in
   Stack. One click selects the tab and brings its window forward, with no need to
   open Chrome first and then find the tab.
-- **Workspaces.** Save a named group of windows and recall it later.
+- **Workspaces.** Choose the windows that belong together, name them, and switch to them
+  with one click.
 - **Backgrounds.** Choose Sunset, Ocean, Aurora or Graphite on the first-open
   screen or from the Desktop menu.
 - **One-click updates.** The downloaded app can check for a new version and install it.
@@ -167,11 +168,13 @@ rebuild. Use a real signing identity to keep them.
   title only, with no picture of background tabs. Safari and Firefox are not
   supported, other Chromium browsers are untested, and tabs in minimized windows
   or on other Spaces may be missing.
-- **Workspaces** saves ordered groups for recall. Only the name, the number of
-  windows and an identifier are stored. After a restart, select the windows in
-  order, open the saved group and choose **Relink**. Relink requires the saved
-  number of windows. To change that number, use
-  **Manage workspaces → Replace with current windows**.
+- **Create a workspace**, at the top left, opens a picture of each window. Click the ones
+  you want, give the group a name if you like, and choose **Create workspace**. Your
+  workspaces then sit side by side at the top: click one to see only its windows, or
+  **All** to see everything. The **…** beside the open one, or a right-click on any of
+  them, lets you edit its windows and name or remove it.
+  Only the name, the number of windows and an identifier are stored, so after Skybridge
+  restarts, clicking a workspace asks you to choose its windows again.
 - **Arrange windows** needs Accessibility access. Equal layouts keep each window's
   size when the group fits. **Restore windows** returns sizes and positions, but
   not stacking order. Sheets, fixed sizes and ambiguous matches can prevent an

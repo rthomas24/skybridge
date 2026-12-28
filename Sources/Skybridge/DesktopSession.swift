@@ -349,7 +349,7 @@ final class DesktopSession {
             panel.isOpaque = false
             panel.contentView = FirstClickHostingView(rootView:
                 HStack(spacing: 18) {
-                    Label("Skybridge", systemImage: "square.grid.2x2.fill").bold()
+                    HStack(spacing: 8) { SkybridgeLogo(size: 28); Text("Skybridge").bold() }
                     Button("Restore windows") { self.restore() }.controlSize(.large)
                 }.frame(width: 336, height: 52).background(.regularMaterial, in: Capsule()))
             panel.orderFrontRegardless()

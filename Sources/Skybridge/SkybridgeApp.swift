@@ -266,3 +266,22 @@ enum MenuBarIcon {
         return NSImage(systemSymbolName: "square.grid.2x2.fill", accessibilityDescription: "Skybridge")
     }
 }
+
+/// The app icon beside the name. Falls back like the menu bar mark outside the app bundle.
+struct SkybridgeLogo: View {
+    static let resource = "Skybridge"
+    static var bundle = Bundle.main
+    let size: CGFloat
+    private static let image = bundle.image(forResource: resource)
+
+    var body: some View {
+        Group {
+            if let image = Self.image {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                Image(systemName: "square.grid.2x2.fill").resizable().padding(size * 0.2)
+            }
+        }
+        .frame(width: size, height: size).accessibilityHidden(true)
+    }
+}

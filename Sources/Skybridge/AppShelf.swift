@@ -125,10 +125,13 @@ struct AppShelf: View {
     @State private var outlines = OutlineMap(desktop: .zero)
 
     private var windows: [Source] {
-        apps.flatMap { app in
+        Self.windows(processes: apps.map(\.processIdentifier), in: sources, privacy: store.privacy)
+    }
+
+    static func windows(processes: [Int32], in sources: [Source], privacy: PrivacyPolicy) -> [Source] {
+        processes.flatMap { process in
             sources.filter {
-                $0.binding?.processID == app.processIdentifier && $0.availability == .available &&
-                    !store.privacy.isExcluded($0)
+                $0.binding?.processID == process && $0.availability == .available && !privacy.isExcluded($0)
             }
         }
     }
