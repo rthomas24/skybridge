@@ -549,7 +549,7 @@ import Testing
         #expect(line(allowed, refusal: nil, freshness: .live, hidden: true) == "Not on screen · pictures hidden")
     }
 
-    @MainActor @Test func aStillFillsTheTileBeforeAnyLiveFrame() async {
+    @MainActor @Test func aStillFillsTheTileBeforeAnyLiveFrame() async throws {
         let h = Harness()
         h.backend.pickerResult = window(1)
         await h.model.pickWindow()
@@ -557,8 +557,9 @@ import Testing
         let source = h.store.sources[0]
         // The stream has sent nothing, as for a window whose picture is not changing.
         #expect(h.backend.stillRequests.map(\.sourceID) == [source.id])
-        #expect(h.model.thumbnail(for: source) != nil)
-        #expect(h.model.freshness(for: source, now: Date()) == .live)
+        let still = try #require(h.model.thumbnail(for: source))
+        // At the moment it was taken: a busy test run can take seconds to get here.
+        #expect(h.model.freshness(for: source, now: still.capturedAt) == .live)
 
         // Like every picture, it goes the moment consent is withdrawn.
         h.model.revokePixels(for: source.id)
