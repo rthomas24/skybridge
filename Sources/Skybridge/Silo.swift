@@ -481,6 +481,7 @@ private final class SiloHostingView<Content: View>: NSHostingView<Content> {
 final class SiloPanels: SiloSurface {
     private let backdrop = SiloPanel(.zero, level: .normal)
     private let rail = SiloPanel(.zero, level: .floating)
+    private var curtain: DockCurtain?
     var backdropID: UInt32 { UInt32(max(0, backdrop.windowNumber)) }
     var isOnActiveSpace: Bool { backdrop.isOnActiveSpace }
 
@@ -497,11 +498,13 @@ final class SiloPanels: SiloSurface {
         rail.setFrame(SiloLayout.rail(in: visible), display: true)
         backdrop.orderFrontRegardless()
         rail.orderFrontRegardless()
+        curtain?.close()
+        curtain = DockCurtain(display: screen.frame, visible: visible)
     }
 
     func cover(below window: UInt32) { backdrop.order(.below, relativeTo: Int(window)) }
     func coverEverything() { backdrop.orderFrontRegardless() }
-    func close() { rail.close(); backdrop.close() }
+    func close() { curtain?.close(); curtain = nil; rail.close(); backdrop.close() }
 }
 
 /// Rebuilds the switcher whenever what it reads changes, such as the current window.

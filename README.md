@@ -113,8 +113,8 @@ rebuild. Use a real signing identity to keep them.
 - Grid previews are normally capped at the size of the real window. Use the arrows
   on a preview to enlarge it. Escape backs out of an enlarged view or an
   arrangement.
-- **Click a preview** to work in that window inside Skybridge. The app's menus stay
-  in the menu bar, and Command-Tab to another window of the group switches to it.
+- **Click a preview** to work in that window inside Skybridge. The Dock stays hidden
+  until the pointer reaches its edge of the screen. The app's menus stay in the menu bar, and Command-Tab to another window of the group switches to it.
   Windows in full screen, minimized or on another Space, and two windows of one app
   with the same title and place, open on the desktop instead.
 - **Stack** opens the first window and keeps the rest in the floating window.
