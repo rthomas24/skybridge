@@ -19,15 +19,26 @@ import Testing
         #expect(TabMenu.home(among: [], window: "", tabs: 1) == nil)
     }
 
-    /// A browser that draws a page only while its window is in view, as Chrome does.
-    @MainActor @Test func theOldPageIsDrawnBeforeItsWindowIsCoveredAgain() async {
-        var inView = false, page = "returned tab", drawn = "returned tab"
-        await PageReturn.show(raise: { inView = true }, select: { page = "old page"; drawn = "black" }, pause: { time in
-            if inView, time >= .milliseconds(200) { drawn = page }
+    /// A browser that draws a page only while its window is in view, as Chrome does. It
+    /// brings the window up late, or only when asked again.
+    @MainActor @Test(arguments: [(0, 1), (400, 1), (500, 2), (0, 3)]) func theOldPageIsDrawnBeforeItsWindowIsCoveredAgain(late: Int, asks: Int) async {
+        var clock = Duration.zero, asked = 0, up: Duration?, inView = Duration.zero, selected = false
+        func isUp() -> Bool { up.map { $0 <= clock } ?? false }
+        await PageReturn.show(raise: {
+            asked += 1
+            if asked == asks { up = clock + .milliseconds(late) }
+        }, select: { selected = true }, isUp: isUp, pause: { time in
+            clock += time
+            if let up, up < clock { inView = clock - up }
         })
         // Only now does the split or the grid cover the window.
-        inView = false
-        #expect(drawn == "old page")
+        #expect(selected && isUp() && inView >= .milliseconds(280))
+    }
+
+    @MainActor @Test func aWindowThatNeverComesUpDoesNotHoldTheSplit() async {
+        var clock = Duration.zero, asked = 0
+        await PageReturn.show(raise: { asked += 1 }, select: {}, isUp: { false }, pause: { clock += $0 })
+        #expect(clock <= .seconds(2) && asked <= 6)
     }
 
     @Test func theMemoryNoteIsNotPartOfATitle() {

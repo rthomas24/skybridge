@@ -13,6 +13,8 @@ final class TabLoans {
     private struct Loan {
         let tab: AXUIElementBox
         let home: AXUIElementBox
+        /// The same window in the window list, if it could be told apart there.
+        let listed: WindowBinding?
     }
 
     static let shared = TabLoans()
@@ -44,6 +46,7 @@ final class TabLoans {
         let before = Set(open()), old = BrowserTabs.windows(of: tab.processID)
         let selected = found.strip.first { BrowserTabs.isSelected($0) }
         let element = found.strip[found.index]
+        let listed = Self.binding(of: found.window, in: system, processID: tab.processID)
         AXUIElementPerformAction(element, kAXPressAction as CFString)
         AXUIElementSetAttributeValue(found.window, kAXMainAttribute as CFString, kCFBooleanTrue)
         AXUIElementPerformAction(found.window, kAXRaiseAction as CFString)
@@ -62,7 +65,7 @@ final class TabLoans {
         // The browser describes its new window a moment after showing it.
         var own: AXUIElement?
         if await Self.wait({ own = BrowserTabs.newWindow(of: tab.processID, besides: old); return own != nil }), let own {
-            loans[window] = Loan(tab: AXUIElementBox(own), home: AXUIElementBox(found.window))
+            loans[window] = Loan(tab: AXUIElementBox(own), home: AXUIElementBox(found.window), listed: listed)
         }
         return window
     }
@@ -94,8 +97,13 @@ final class TabLoans {
         }
         guard await Self.wait({ (BrowserTabs.strip(of: home)?.count ?? 0) > homeStrip.count }) else { return false }
         if let selected {
-            await PageReturn.show(raise: { AXUIElementPerformAction(home, kAXRaiseAction as CFString) },
-                                  select: { AXUIElementPerformAction(selected, kAXPressAction as CFString) })
+            let system = LiveSiloSystem(), app = NSRunningApplication(processIdentifier: window.processID)
+            await PageReturn.show(raise: {
+                AXUIElementPerformAction(home, kAXRaiseAction as CFString)
+                if let app, !app.isActive { Foreground.bring(app) }
+            }, select: {
+                AXUIElementPerformAction(selected, kAXPressAction as CFString)
+            }, isUp: { loan.listed == nil || system.rows().first?.binding == loan.listed })
         }
         return true
     }
@@ -160,14 +168,24 @@ private struct AXUIElementBox {
 
 /// Shows the page a window had before a tab came back to it. Chrome does not draw the page of
 /// a window that is covered: it stays black, also in Skybridge's preview, until the window is
-/// next in view. So the window comes up first and stays up for as long as drawing takes.
+/// next in view. Seen live: Chrome brings the window up up to half a second after it is asked,
+/// and sometimes not at all. So this asks again until the window is in front, and only then
+/// gives the page time to be drawn.
 enum PageReturn {
     static let drawing: Duration = .milliseconds(300)
+    static let look: Duration = .milliseconds(20)
+    /// Asks again this often, and gives up after so many looks: a page that stays black is
+    /// better than a split that stands still.
+    static let again = 15, looks = 75
 
-    @MainActor static func show(raise: () -> Void, select: () -> Void,
+    @MainActor static func show(raise: () -> Void, select: () -> Void, isUp: () -> Bool,
                                 pause: (Duration) async -> Void = { try? await Task.sleep(for: $0) }) async {
         raise()
         select()
+        for count in 1...looks where !isUp() {
+            await pause(look)
+            if count % again == 0, !isUp() { raise() }
+        }
         await pause(drawing)
     }
 }
