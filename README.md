@@ -89,9 +89,10 @@ icons belong to their owners, who have no connection to Skybridge and do not end
 - **Needs attention.** When an app has a question open, gets a new Dock badge or may
   have finished its work, a card appears at the top of the grid and its window gets a
   colored outline. Click the card to go there. It clears when the question is answered.
-- **Compare and arrange.** Enlarge one preview, drag title bars to swap places, or
-  use **Focus left**, **Rotate** and **Equal grid**. **Arrange windows** places two
-  to six real windows side by side, and **Restore windows** puts them back.
+- **Compare and arrange.** Enlarge one preview, hold and drag a card anywhere in the
+  grid while the others make room, or use **Focus left**, **Rotate** and **Equal
+  grid**. **Arrange windows** places two to six real windows side by side, and
+  **Restore windows** puts them back.
 - **Browser tabs.** Every open Chrome tab is listed by title, in the grid and in
   Stack. One click selects the tab and brings its window forward, with no need to
   open Chrome first and then find the tab.

@@ -70,6 +70,7 @@ struct DesktopPreview: View {
     let enlarge: Bool
     let open: () -> Void
     @State private var hovered = false
+    @Environment(\.reorderHeld) private var held
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tick in
@@ -93,7 +94,7 @@ struct DesktopPreview: View {
                             .padding(.horizontal, 12).padding(.bottom, 42).padding(.top, 10)
                             .opacity(map.freshness(for: source, now: tick.date).isPaused ? 0.4 : 1)
                             .overlay {
-                                if hovered {
+                                if hovered && !held {
                                     Label("Open in " + source.appName, systemImage: "arrow.up.forward.app")
                                         .font(.headline).padding(14).desktopGlass(Capsule())
                                 }

@@ -39,6 +39,54 @@ import Testing
         }
     }
 
+    @Test func aCardReachesEveryPlaceFromEveryPlaceWhereverItIsHeld() {
+        let size = CGSize(width: 1400, height: 800)
+        for focus in [false, true] {
+            for count in 2...11 {
+                let frames = DesktopLayout.frames(count: count, in: size, focus: focus)
+                for box in frames {
+                    for held in [CGPoint(x: 0.02, y: 0.02), CGPoint(x: 0.98, y: 0.03), CGPoint(x: 0.5, y: 0.98)] {
+                        let start = CGPoint(x: box.minX + held.x * box.width, y: box.minY + held.y * box.height)
+                        for (place, frame) in frames.enumerated() {
+                            // Some spot inside the grid gives this place.
+                            let reached = stride(from: 0.05, to: 1, by: 0.1).contains { x in
+                                stride(from: 0.05, to: 1, by: 0.1).contains { y in
+                                    let pointer = CGPoint(x: frame.minX + x * frame.width, y: frame.minY + y * frame.height)
+                                    let middle = Reorder.middle(of: box, takenAt: start, pointer: pointer, in: frames)
+                                    return Reorder.place(at: middle, in: frames) == place
+                                }
+                            }
+                            #expect(reached, "\(count) cards, focus \(focus), to \(place)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func theMiddleOfTheCardDecidesNotThePointer() {
+        let frames = [CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 110, y: 0, width: 100, height: 100)]
+        // Held at its left edge: more than half way over, though the pointer is still at home.
+        let middle = Reorder.middle(of: frames[0], takenAt: CGPoint(x: 5, y: 5), pointer: CGPoint(x: 85, y: 5), in: frames)
+        #expect(middle == CGPoint(x: 130, y: 50))
+        #expect(Reorder.place(at: middle, in: frames, current: 0) == 1)
+    }
+
+    @Test func aPlaceIsNotLeftForASmallMoveOverItsEdge() {
+        let frames = [CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 110, y: 0, width: 100, height: 100)]
+        let edge = CGPoint(x: 107, y: 50)
+        #expect(Reorder.place(at: edge, in: frames, current: 0) == 0)
+        #expect(Reorder.place(at: edge, in: frames, current: 1) == 1)
+        #expect(Reorder.place(at: CGPoint(x: 125, y: 50), in: frames, current: 0) == 1)
+    }
+
+    @Test func movingAcrossRowsShiftsTheCardsBetween() {
+        // Two rows of three: the first card to the end of the second row, and back.
+        let away = Reorder.move(["a", "b", "c", "d", "e", "f"], "a", to: 4)
+        #expect(away == ["b", "c", "d", "e", "a", "f"])
+        #expect(Reorder.move(away, "a", to: 0) == ["a", "b", "c", "d", "e", "f"])
+    }
+
     @Test func aDragDoesNotOpenButAClickDoes() {
         var time: TimeInterval = 100, opened = 0
         let clicks = ReorderClicks(now: { time })
