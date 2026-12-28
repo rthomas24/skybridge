@@ -415,6 +415,32 @@ import Testing
 }
 
 @MainActor @Suite struct FrameCacheTests {
+    @Test func aNewFrameRedrawsOnlyItsOwnTile() {
+        let cache = ThumbnailFrameCache()
+        let a = SourceID(), b = SourceID()
+        cache.store(ThumbnailFrame(sourceID: a, image: testImage(), capturedAt: Date()))
+        cache.store(ThumbnailFrame(sourceID: b, image: testImage(), capturedAt: Date()))
+        final class Flag: @unchecked Sendable { var hit = false }
+        func watch(_ id: SourceID) -> Flag {
+            let flag = Flag()
+            withObservationTracking { _ = cache.frame(for: id) } onChange: { flag.hit = true }
+            return flag
+        }
+        let tileA = watch(a), tileB = watch(b), waiting = watch(SourceID())
+        cache.store(ThumbnailFrame(sourceID: a, image: testImage(), capturedAt: Date().addingTimeInterval(1)))
+        #expect(tileA.hit)
+        #expect(!tileB.hit)
+        #expect(!waiting.hit)
+
+        // A tile with no picture yet hears about its first one, and every tile about a purge.
+        let empty = SourceID(), first = watch(empty), held = watch(b)
+        cache.store(ThumbnailFrame(sourceID: empty, image: testImage(), capturedAt: Date()))
+        #expect(first.hit)
+        cache.purge(sourceID: b)
+        #expect(held.hit)
+        #expect(cache.frame(for: b) == nil)
+    }
+
     @Test func keepsOnlyTheNewestFramePerSource() {
         let cache = ThumbnailFrameCache()
         let a = SourceID(), b = SourceID()

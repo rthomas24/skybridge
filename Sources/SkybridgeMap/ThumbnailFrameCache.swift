@@ -48,10 +48,9 @@ public final class ThumbnailFrameCache: EphemeralImageHolding {
     }
 
     public func frame(for sourceID: SourceID) -> ThumbnailFrame? {
-        if let slot = slots[sourceID] { return slot.frame }
-        // Nothing yet: watch for the first frame to arrive.
+        // Watched by every reader, so a first frame and a purge are both seen at once.
         _ = membership
-        return nil
+        return slots[sourceID]?.frame
     }
 
     public func purgeAll() {
