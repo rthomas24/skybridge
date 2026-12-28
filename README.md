@@ -7,7 +7,7 @@
 <p align="center"><strong>A harness for Skydive on macOS.</strong><br>
 Every open window, live, on one screen, with one clear place to act.</p>
 
-![Skybridge showing live previews of every open window](Docs/media/hero.jpg)
+![The Skybridge view: eight app windows, live, on one screen](Docs/media/skybridge-view.jpg)
 
 Skydive, the ChatGPT mode that sees and controls your Mac, works from what is on
 your screen. Skybridge is the harness around it. It fills one display with a live
@@ -21,22 +21,58 @@ Skybridge only arranges what is on screen. Whether Skydive works faster with
 Skybridge has not been measured yet. It is also useful by itself as a live
 overview of a busy Mac.
 
-![From a crowded desk to the live grid, into one window and back](Docs/media/demo.gif)
+## Two ways to see your windows
 
-The apps and data in these pictures are fictional. They were made for the
-captures and are not part of this repository, and the browser shown is a
-fictional stand-in for Chrome. Full-size clips:
-[overview](Docs/media/skybridge-hero.mp4),
-[live previews](Docs/media/skybridge-live-previews.mp4),
-[Stack and tabs](Docs/media/skybridge-stack-tabs.mp4),
-[Arrange windows](Docs/media/skybridge-arrange.mp4).
+Skybridge has two views of the same live windows. The **Skybridge view** takes over
+the screen so you can see everything and work on one thing. **Stack** leaves you on
+your normal desktop and keeps the other windows in sight at the side.
+
+| | Skybridge view | Stack |
+|---|---|---|
+| **Where it is** | The whole screen | A section on the right of your normal desktop |
+| **What you see** | Every window at once in a large grid | The app you are using, with a small live card for each window |
+| **When you click a window** | The real app opens alone inside Skybridge, with the others in a switcher on the left | The real app comes to the front of your desktop |
+| **Your other windows** | Out of sight until you go back | Still where you had them, kept to the left of the section |
+| **How to open it** | Click the Skybridge icon in the menu bar | Choose **Stack** at the bottom of the grid |
+| **How to leave it** | Click the icon again, or choose **Return to Mac** | Choose **Back to grid**, then **Turn off Stack** |
+| **Good for** | Finding a window, checking on everything, focusing on one app | Working in one app while you keep an eye on the rest |
+
+You can use both. Stack hides while you are in the Skybridge view and comes back when
+you go to another app. The table describes Skybridge with Accessibility allowed. See
+[Permissions and privacy](#permissions-and-privacy) for what works without it.
+
+### The Skybridge view
+
+Click the icon in the menu bar and every open window is on one screen, live. Click one
+and the real app opens by itself inside Skybridge. The other windows wait in the
+switcher on the left, and **Back to grid** shows them all again.
+
+![From a crowded desk to the grid, into one app, to another and back](Docs/media/skybridge-view.gif)
+
+| A normal desk: most windows are covered | One app open inside Skybridge |
+|---|---|
+| ![Eight overlapping windows on a normal desktop](Docs/media/desktop.jpg) | ![The Claude window alone inside Skybridge, with the other windows in a switcher on the left](Docs/media/work-inside.jpg) |
+
+### Stack
+
+Stack has its own section on the right of your normal desktop, with a live card for
+each window. Windows that reach into it are moved left, and go back when you turn Stack
+off. Click a card to bring that window to the front.
+
+![Stack beside the desktop: one click on a card brings its window forward](Docs/media/stack.gif)
+
+![Stack on the right of the desktop, with Chrome's tabs listed under the cards](Docs/media/stack.jpg)
+
+Full-size clips: [Skybridge view](Docs/media/skybridge-view.mp4),
+[Stack](Docs/media/stack.mp4), [needs attention](Docs/media/needs-attention.mp4),
+[Arrange windows](Docs/media/arrange.mp4).
+
+**About these pictures.** They show Skybridge running with demo windows. The windows are
+stand-ins made for the recording, with invented content, and are not the real apps. The
+desktop, menu bar, Dock and pointer around them are drawn for the demo too. App names and
+icons belong to their owners, who have no connection to Skybridge and do not endorse it.
 
 ## What it does
-
-| A normal desk: most windows are covered | The same windows in Skybridge, all visible and live |
-|---|---|
-| ![A desk of overlapping windows](Docs/media/before.jpg) | ![The same windows in Skybridge](Docs/media/hero.jpg) |
-
 
 - **Live previews by default.** Open Skybridge and every window on your Mac
   appears as a live, read-only picture. There is nothing to select first.
@@ -48,8 +84,8 @@ fictional stand-in for Chrome. Full-size clips:
   alone on the Skybridge background, with your other windows live in a switcher
   on the left. Type and click as usual, switch with one click, and choose **Back to
   grid** to put every window back where it was. Needs Accessibility.
-- **Stack.** Keep the group in a small floating window beside the app you are
-  working in. Its previews stay live, and they grow and reflow as you resize it.
+- **Stack.** Keep a live card for every window in a section on the right of your normal
+  desktop, while you work in any app beside it.
 - **Needs attention.** When an app has a question open, gets a new Dock badge or may
   have finished its work, a card appears at the top of the grid and its window gets a
   colored outline. Click the card to go there. It clears when the question is answered.
@@ -64,17 +100,19 @@ fictional stand-in for Chrome. Full-size clips:
   screen or from the Desktop menu.
 - **One-click updates.** The downloaded app can check for a new version and install it.
 
-### Stack and browser tabs
+### Needs attention
 
-Stack floats beside the window you are working in. Each cell is live, and the
-browser's tabs are listed underneath.
+Alerts are pink to violet, so they stand out from everything else. Here ChatGPT has a
+question open.
 
-![Stack beside a working window, with the tab list](Docs/media/stack.jpg)
+![A needs attention card above the grid and an outline around the ChatGPT window](Docs/media/needs-attention.jpg)
 
-One click on a tab in the grid or in Stack selects it and brings its window
-forward.
+### Browser tabs
 
-![A browser tab opened in one click](Docs/media/tabs.jpg)
+Chrome's tabs are listed by title in both views. One click selects a tab and brings its
+window forward.
+
+![A Chrome tab opened with one click from Stack](Docs/media/tabs.jpg)
 
 ### Arrange windows
 
@@ -122,7 +160,7 @@ rebuild. Use a real signing identity to keep them.
   to another window of the group switches to it.
   Windows in full screen, minimized or on another Space, and two windows of one app
   with the same title and place, open on the desktop instead.
-- **Stack** opens the first window and keeps the rest in the floating window.
+- **Stack** opens the first window and shows a card for each window beside your desktop.
   Click a preview there to switch, or go back to the grid.
   With Accessibility it has its own section on the right: windows that reach into it
   are moved left, and narrowed only if they are too wide, then put back when you turn
@@ -158,7 +196,8 @@ System Settings → Privacy & Security.
 | Screen & System Audio Recording | Required for previews | Reading the picture of each window so it can be shown live. Skybridge captures pictures only, never audio. |
 | Accessibility | Optional, recommended | Bringing the exact window you pick to the front, moving and resizing real windows when you work inside Skybridge, use Stack or arrange windows, reading and switching Chrome tabs, noticing open questions and Dock badges, and telling closed windows from hidden ones. |
 
-Without Accessibility, previews, the grid, Stack and workspaces all still work.
+Without Accessibility, previews, the grid, Stack and workspaces all still work. Stack then
+floats over your windows, and you can drag it out of the way.
 **Open** then brings the app forward instead of one particular window. Working inside
 Skybridge, arranging, the tab list and most alerts are unavailable, and a closed window
 can take longer to leave the grid. No other permission is used: tabs
