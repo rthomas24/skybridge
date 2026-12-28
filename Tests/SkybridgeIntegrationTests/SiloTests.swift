@@ -140,6 +140,28 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         #expect(a.rect == original)
     }
 
+    @Test func aWindowHeldByADialogMovesToTheStageWhenItCloses() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11)
+        let original = a.rect
+        a.stuck = true
+        desktop.order.insert(50, at: 0)
+        let (silo, _) = start(desktop, [a])
+        for _ in 0..<3 { silo.check() }
+        #expect(a.rect == original)
+        a.stuck = false
+        desktop.order.removeAll { $0 == 50 }
+        silo.check()
+        #expect(stage.contains(a.rect))
+        // From then on it is the person's to move.
+        a.rect.origin = CGPoint(x: 0, y: 0)
+        desktop.order.append(60)
+        silo.check()
+        #expect(a.rect.origin == .zero)
+        silo.end()
+        #expect(a.rect == original)
+    }
+
     @Test func dialogsStayOnTheStageButOldWindowsDoNot() {
         let desktop = FakeDesktop()
         let sibling = desktop.add(1, 12), a = desktop.add(1, 11)

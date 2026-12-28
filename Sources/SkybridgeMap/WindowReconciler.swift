@@ -116,6 +116,8 @@ public struct WindowReconciler: Sendable {
             $0.binding == nil && $0.availability != .excluded
                 && !policy.isExcluded(bundleID: $0.bundleID)
         }
+        // A dialog has no title of its own. Among titled windows it is not an old window back.
+        let titlesWithheld = windows.allSatisfy { $0.title == nil }
         for source in unbound {
             guard let bundleID = source.bundleID else { continue }
             let candidates = windows.filter {
@@ -129,7 +131,7 @@ public struct WindowReconciler: Sendable {
                 let rivalsWithTitle = rivals.filter { $0.titleKey == title }
                 if sameTitle.count == 1, rivalsWithTitle.count == 1 {
                     match = sameTitle[0]
-                } else if candidates.count == 1, rivals.count == 1, candidates[0].title == nil {
+                } else if candidates.count == 1, rivals.count == 1, titlesWithheld {
                     // The system is not reporting titles now; one window, one source.
                     match = candidates[0]
                 }

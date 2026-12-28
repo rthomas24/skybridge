@@ -145,6 +145,9 @@ final class Silo {
     @ObservationIgnored private var stage = CGRect.zero
     @ObservationIgnored private var known: Set<UInt32> = []
     @ObservationIgnored private var previousTop: WindowBinding?
+    /// The windows on screen when the current one refused to move. macOS holds a window
+    /// still while it has a dialog, so try again once that list changes.
+    @ObservationIgnored private var heldBy: Set<UInt32>?
     @ObservationIgnored private var watcher: Task<Void, Never>?
     @ObservationIgnored private var observer: NSObjectProtocol?
 
@@ -175,6 +178,7 @@ final class Silo {
         arriving = 0
         current = nil
         previousTop = nil
+        heldBy = nil
         message = nil
     }
 
@@ -209,13 +213,9 @@ final class Silo {
         message = nil
         if staged[binding] == nil, let original = handle.frame {
             staged[binding] = Staged(handle: handle, original: original)
-            let target = SiloLayout.place(original.size, on: stage)
-            handle.place(target)
-            // An app may keep a larger size or snap to its own steps. Centre what it chose.
-            if let actual = handle.frame, actual.size != target.size {
-                handle.place(CGRect(origin: SiloLayout.origin(actual.size, on: stage), size: actual.size))
-            }
+            putOnStage(handle, original)
         }
+        heldBy = isHeld(binding) ? Set(system.rows().map(\.id)) : nil
         known = Set(system.rows().map(\.id)).subtracting([binding.windowID])
         current = binding
         previousTop = binding
@@ -224,10 +224,29 @@ final class Silo {
         surface?.cover(below: binding.windowID)
     }
 
+    private func putOnStage(_ handle: any SiloHandle, _ original: CGRect) {
+        let target = SiloLayout.place(original.size, on: stage)
+        handle.place(target)
+        // An app may keep a larger size or snap to its own steps. Centre what it chose.
+        if let actual = handle.frame, actual.size != target.size {
+            handle.place(CGRect(origin: SiloLayout.origin(actual.size, on: stage), size: actual.size))
+        }
+    }
+
+    /// True if the window is still exactly where it was, and that is not on the stage.
+    private func isHeld(_ binding: WindowBinding) -> Bool {
+        guard let item = staged[binding], let frame = item.handle.frame else { return false }
+        return TileGrid.matches(frame, item.original) && !stage.contains(frame)
+    }
+
     /// One look at the window order. Runs a few times a second and on every app switch.
     func check() {
         guard active, let surface, surface.isOnActiveSpace else { return }
         let rows = system.rows()
+        if let held = heldBy, let current, held != Set(rows.map(\.id)) {
+            if isHeld(current), let item = staged[current] { putOnStage(item.handle, item.original) }
+            heldBy = isHeld(current) ? Set(rows.map(\.id)) : nil
+        }
         let top = SiloStep.top(rows, frontPID: system.frontPID)
         if arriving > 0, let current, rows.contains(where: { $0.binding == current }) {
             if top == current {
