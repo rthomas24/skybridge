@@ -122,7 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             restore.isEnabled = DesktopSession.shared.arranged
             menu.addItem(withTitle: "Turn Skybridge off and stop capture", action: #selector(returnToMac), keyEquivalent: "").target = self
             menu.addItem(.separator())
-            menu.addItem(withTitle: UpdateCheck.shared.title, action: #selector(checkForUpdates), keyEquivalent: "").target = self
+            if Updates.shared.isConfigured {
+                let update = menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+                update.target = self
+                update.isEnabled = Updates.shared.canCheck
+            }
             menu.addItem(withTitle: "Quit Skybridge", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
             statusItem?.menu = menu
             statusItem?.button?.performClick(nil)
@@ -147,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     @objc private func restoreWindows() { DesktopSession.shared.restore() }
-    @objc private func checkForUpdates() { UpdateCheck.shared.checkNow() }
+    @objc private func checkForUpdates() { Updates.shared.check() }
     @objc private func returnToMac() { DesktopSession.shared.exit() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -155,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         installStatusItem()
-        Task { await UpdateCheck.shared.runDaily() }
+        Updates.shared.start()
 
         // Imagery is cleared whenever the screen locks, the session switches or the Mac sleeps.
         let workspace = NSWorkspace.shared.notificationCenter

@@ -151,10 +151,11 @@ What happens to your data:
 - **Pictures are never saved.** Previews are live frames held in memory. They are
   not written to disk and not recorded. They are cleared when you stop capture,
   return to your Mac, lock the screen, put the Mac to sleep or quit.
-- **Nothing about you or your windows is sent anywhere.** The only network request is
-  the update check, which asks GitHub for the newest version number. It runs when you
-  choose **Check for Updates**, or once a day if you turn on **Check for Updates Daily**,
-  which is off at first. Like any web request, it shows GitHub your IP address.
+- **Nothing about you or your windows is sent anywhere.** The only network requests are
+  for updates: Skybridge reads a small file on GitHub to see whether there is a new
+  version, and downloads it if you say so. It asks before it checks by itself, and you
+  can change that in the Skybridge menu. Like any web request, this shows GitHub your IP
+  address, and the version you have.
 - **Anything else watching your screen sees the previews too.** A screen share, a
   recording, or an assistant such as Skydive sees whatever Skybridge shows, and
   handles it under its own rules. With Skydive that means the pictures go to

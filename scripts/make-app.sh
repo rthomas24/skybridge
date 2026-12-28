@@ -16,7 +16,7 @@
 #   SKYBRIDGE_APP=path.app     where to put the app (default dist/Skybridge.app)
 #   SKYBRIDGE_APP_NAME=name    the name macOS shows (default Skybridge)
 #   SKYBRIDGE_VERSION, SKYBRIDGE_BUILD
-#   SKYBRIDGE_STRICT_SIGN=1    use SKYBRIDGE_SIGN_IDENTITY exactly, with a secure timestamp,
+#   SKYBRIDGE_STRICT_SIGN=1    switch on updates (see Resources/sparkle-public-key.txt), use SKYBRIDGE_SIGN_IDENTITY exactly, with a secure timestamp,
 #                              and stop on any problem instead of falling back to ad hoc
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -47,6 +47,25 @@ mkdir -p "$APP/Contents/Resources"
 cp Resources/Skybridge.icns Resources/SkybridgeTemplate.png Resources/SkybridgeTemplate@2x.png \
     "$APP/Contents/Resources/"
 
+# Sparkle, for one-click updates. Its XPC services are only for sandboxed apps.
+SPARKLE=".build/artifacts/sparkle/Sparkle"
+FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$APP/Contents/Frameworks"
+ditto "$SPARKLE/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$FRAMEWORK"
+rm -rf "$FRAMEWORK/XPCServices" "$FRAMEWORK/Versions/B/XPCServices"
+cp "$SPARKLE/LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+
+# Only a release updates itself, and only to something signed with the matching private
+# key. A build of your own is never replaced by the published one.
+UPDATE_KEYS=""
+KEY_FILE="Resources/sparkle-public-key.txt"
+if [ "$STRICT" = 1 ] && [ -f "$KEY_FILE" ]; then
+    UPDATE_KEYS="<key>SUFeedURL</key><string>https://github.com/rthomas24/skybridge/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>$(tr -d '[:space:]' < "$KEY_FILE")</string>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURequireSignedFeed</key><true/>"
+fi
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -63,14 +82,23 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    ${UPDATE_KEYS}
 </dict>
 </plist>
 PLIST
 
+# Signs from the inside out, as macOS requires. Arguments are passed to codesign.
+sign_all() {
+    local part
+    for part in "$FRAMEWORK/Versions/B/Autoupdate" "$FRAMEWORK/Versions/B/Updater.app" "$FRAMEWORK" "$APP"; do
+        codesign --force "$@" "$part" || return 1
+    done
+}
+
 IDENTITY="${SKYBRIDGE_SIGN_IDENTITY:-}"
 if [ "$STRICT" = 1 ]; then
-    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
-    codesign --verify --strict "$APP"
+    sign_all --options runtime --timestamp --sign "$IDENTITY"
+    codesign --verify --deep --strict "$APP"
     echo "Built $APP, signed with: $IDENTITY"
     exit 0
 fi
@@ -83,12 +111,12 @@ if [ -z "$IDENTITY" ]; then
         | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) .*/\1/p' | head -1)"
 fi
 sign_ad_hoc() {
-    codesign --force --sign - "$APP"
+    sign_all --sign -
     echo "Signed ad hoc: permission grants will reset on every rebuild."
 }
 if [ -n "$IDENTITY" ]; then
-    if codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$APP" \
-        && codesign --verify --strict "$APP" 2>/dev/null; then
+    if sign_all --options runtime --timestamp=none --sign "$IDENTITY" \
+        && codesign --verify --deep --strict "$APP" 2>/dev/null; then
         echo "Signed with: $IDENTITY"
     else
         echo "Identity $IDENTITY did not produce a verifiable signature." >&2
@@ -97,5 +125,5 @@ if [ -n "$IDENTITY" ]; then
 else
     sign_ad_hoc
 fi
-codesign --verify --strict "$APP"
+codesign --verify --deep --strict "$APP"
 echo "Built $APP"
