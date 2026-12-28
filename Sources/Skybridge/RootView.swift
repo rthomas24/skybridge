@@ -250,9 +250,11 @@ struct RootView: View {
             let feedback = await map.activate(source.callsign, control: "desktop.open")
             guard opening == request, !NSApp.isHidden else { return }
             opening = nil
-            let result = OpenResult(confirmed: feedback.isConfirmed, stillOpen: OpenResult.exists(binding))
-            // A closed window leaves the grid and the Stack now, not at the next pass.
-            if result == .closed { await map.refresh() }
+            // Look again before calling it unconfirmed: the window may have closed. Then it
+            // leaves the grid and the Stack now, not at the next pass.
+            if !feedback.isConfirmed { await map.refresh() }
+            let result = OpenResult(confirmed: feedback.isConfirmed,
+                                    stillOpen: store.source(source.id)?.binding == binding)
             guard opening == nil, !NSApp.isHidden else { return }
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == binding.processID
             if front || stacked {
@@ -584,15 +586,6 @@ enum OpenResult: Equatable {
 
     init(confirmed: Bool, stillOpen: Bool) {
         self = !stillOpen ? .closed : confirmed ? .inFront : .unconfirmed
-    }
-
-    static func exists(_ binding: WindowBinding) -> Bool {
-        let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(binding.windowID))
-            as? [[String: Any]] ?? []
-        return list.contains {
-            ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == binding.windowID
-                && ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == binding.processID
-        }
     }
 }
 

@@ -63,7 +63,7 @@ enum Composition {
             NSLog("Skybridge: could not read saved workspace: \(error.localizedDescription)")
         }
         store.privacy = desktopPolicy(store.privacy)
-        MapFeature.install(into: store)
+        MapFeature.install(into: store, discovery: OpenWindowDiscovery())
         LensesFeature.install(into: store)
         NavigationFeature.install(into: store)
         AppDelegate.store = store

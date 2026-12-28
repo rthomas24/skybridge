@@ -11,9 +11,11 @@ public enum MapFeature {
     ///
     /// Installing does not look at the screen, start a stream or ask for a permission.
     @MainActor
-    public static func install(into store: WorkspaceStore) {
+    public static func install(
+        into store: WorkspaceStore, discovery: any WindowDiscovering = SystemWindowDiscovery()
+    ) {
         guard model(for: store) == nil else { return }
-        install(into: store, backend: ScreenCaptureKitBackend(), discovery: SystemWindowDiscovery())
+        install(into: store, backend: ScreenCaptureKitBackend(), discovery: discovery)
     }
 
     /// The same, with the operating-system pieces supplied. Tests use this with fakes.
