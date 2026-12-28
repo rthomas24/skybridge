@@ -13,7 +13,7 @@ Skydive, the ChatGPT mode that sees and controls your Mac, works from what is on
 your screen. Skybridge is the harness around it. It fills one display with a live
 picture of every open window, so you and Skydive look at the whole desk at once
 instead of whichever window happens to be on top. When it is time to act, one
-click opens the real window, and the acting happens there.
+click opens the real window inside Skybridge, and the acting happens there.
 
 Skybridge is an independent project. It is not made by, affiliated with or
 endorsed by OpenAI. Skydive offers no API, so nothing here talks to it directly:
@@ -43,13 +43,16 @@ fictional stand-in for Chrome. Full-size clips:
 - **On and off from the menu bar.** Click the Skybridge icon in the menu bar to
   enter, and click it again to go back to your Mac. Right-click for more commands.
 - **Open the real thing.** Previews never take input. Click one, or its **Open**
-  button, to bring the real window forward and work there.
+  button, to get the real window.
 - **Work inside Skybridge.** Click a window in the grid and the real one opens
   alone on the Skybridge background, with your other windows live in a switcher
   on the left. Type and click as usual, switch with one click, and choose **Back to
   grid** to put every window back where it was. Needs Accessibility.
 - **Stack.** Keep the group in a small floating window beside the app you are
   working in. Its previews stay live, and they grow and reflow as you resize it.
+- **Needs attention.** When an app has a question open, gets a new Dock badge or may
+  have finished its work, a card appears at the top of the grid and its window gets a
+  colored outline. Click the card to go there. It clears when the question is answered.
 - **Compare and arrange.** Enlarge one preview, drag title bars to swap places, or
   use **Focus left**, **Rotate** and **Equal grid**. **Arrange windows** places two
   to six real windows side by side, and **Restore windows** puts them back.
@@ -59,6 +62,7 @@ fictional stand-in for Chrome. Full-size clips:
 - **Workspaces.** Save a named group of windows and recall it later.
 - **Backgrounds.** Choose Sunset, Ocean, Aurora or Graphite on the first-open
   screen or from the Desktop menu.
+- **One-click updates.** The downloaded app can check for a new version and install it.
 
 ### Stack and browser tabs
 
@@ -103,7 +107,7 @@ rebuild. Use a real signing identity to keep them.
 
 ## Using it
 
-- **My Mac** is the live grid. **All windows** lists every window so you can
+- The grid shows your windows live. **All windows** lists every window so you can
   search, check individual ones and choose what is shown. **Show titles** reveals
   document names to anyone watching.
 - Remove a preview with its close button. **Stop capture** ends every preview, and
@@ -114,7 +118,8 @@ rebuild. Use a real signing identity to keep them.
   on a preview to enlarge it. Escape backs out of an enlarged view or an
   arrangement.
 - **Click a preview** to work in that window inside Skybridge. The Dock stays hidden
-  until the pointer reaches it. The app's menus stay in the menu bar, and Command-Tab to another window of the group switches to it.
+  until the pointer reaches it. The app's menus stay in the menu bar, and Command-Tab
+  to another window of the group switches to it.
   Windows in full screen, minimized or on another Space, and two windows of one app
   with the same title and place, open on the desktop instead.
 - **Stack** opens the first window and keeps the rest in the floating window.
@@ -146,11 +151,12 @@ System Settings → Privacy & Security.
 | Permission | Needed? | What it is used for |
 |---|---|---|
 | Screen & System Audio Recording | Required for previews | Reading the picture of each window so it can be shown live. Skybridge captures pictures only, never audio. |
-| Accessibility | Optional, recommended | Bringing the exact window you pick to the front, moving and resizing real windows for **Arrange windows** and **Restore windows**, and reading and switching Chrome tabs. |
+| Accessibility | Optional, recommended | Bringing the exact window you pick to the front, moving and resizing real windows when you work inside Skybridge, use Stack or arrange windows, reading and switching Chrome tabs, noticing open questions and Dock badges, and telling closed windows from hidden ones. |
 
 Without Accessibility, previews, the grid, Stack and workspaces all still work.
-**Open** then brings the app forward instead of one particular window, and
-arranging and the tab list are unavailable. No other permission is used: tabs
+**Open** then brings the app forward instead of one particular window. Working inside
+Skybridge, arranging, the tab list and most alerts are unavailable, and a closed window
+can take longer to leave the grid. No other permission is used: tabs
 are read through Accessibility, not through Apple Events.
 
 What happens to your data:
@@ -179,6 +185,9 @@ What happens to your data:
   titles and which tab is selected, never addresses or page content. Titles are
   held in memory while Skybridge is showing, cleared when it is hidden or the
   screen locks, and never saved.
+- **Alerts do not read your messages.** Skybridge checks whether a question is open and
+  what number is on a Dock badge, not what the question says. An alert names only the app
+  and the reason. "May be done" is a guess, made when a busy window goes still.
 - **What is written to disk.** Settings only, on this Mac: no pictures, no
   window titles, no tab titles and no list of your windows. Your privacy settings
   and any tasks are kept in
@@ -194,3 +203,5 @@ works better with Skybridge have not been run. The earlier Map, Compare and Work
 modules, the [research](reports/), the [still image trials](mockups/) and an
 optional fictional test app (`scripts/make-fixtures.sh`) remain in the repository
 for development.
+
+Updates use [Sparkle](https://sparkle-project.org), whose license is included in the app.

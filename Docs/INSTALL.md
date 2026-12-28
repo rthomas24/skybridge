@@ -41,8 +41,8 @@ The macOS name for this setting mentions audio. Skybridge captures pictures only
    request.
 2. In **Privacy & Security → Accessibility**, switch **Skybridge** on.
 
-Without it, previews still work, but Skybridge cannot bring one exact window forward,
-arrange windows or list Chrome tabs.
+Without it, previews still work, but Skybridge cannot open one exact window inside
+Skybridge, arrange windows, list Chrome tabs or show most alerts.
 
 You can also choose **Continue without previews**. **Set up** at the top right brings the
 permissions back later. The README explains

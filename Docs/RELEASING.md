@@ -17,7 +17,6 @@
    download.
 3. Save notary credentials in the keychain. The command asks for the Apple Account, Team ID
    and an app-specific password: `xcrun notarytool store-credentials skybridge-notary`
-
 4. Create the key that signs updates: `.build/artifacts/sparkle/Sparkle/bin/generate_keys`.
    The private half goes into the login keychain and must never be committed or shared. Put
    the public half it prints into `Resources/sparkle-public-key.txt` and commit that. Keep a
