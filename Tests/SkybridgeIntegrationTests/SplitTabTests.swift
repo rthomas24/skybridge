@@ -19,6 +19,17 @@ import Testing
         #expect(TabMenu.home(among: [], window: "", tabs: 1) == nil)
     }
 
+    /// A browser that draws a page only while its window is in view, as Chrome does.
+    @MainActor @Test func theOldPageIsDrawnBeforeItsWindowIsCoveredAgain() async {
+        var inView = false, page = "returned tab", drawn = "returned tab"
+        await PageReturn.show(raise: { inView = true }, select: { page = "old page"; drawn = "black" }, pause: { time in
+            if inView, time >= .milliseconds(200) { drawn = page }
+        })
+        // Only now does the split or the grid cover the window.
+        inView = false
+        #expect(drawn == "old page")
+    }
+
     @Test func theMemoryNoteIsNotPartOfATitle() {
         #expect(TabStrip.plain("Trial page Alpha - Memory usage - 17.0 MB") == "Trial page Alpha")
         #expect(TabStrip.plain("Big - High memory usage - 1.2 GB") == "Big")

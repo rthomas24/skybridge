@@ -93,7 +93,10 @@ final class TabLoans {
             return false
         }
         guard await Self.wait({ (BrowserTabs.strip(of: home)?.count ?? 0) > homeStrip.count }) else { return false }
-        if let selected { AXUIElementPerformAction(selected, kAXPressAction as CFString) }
+        if let selected {
+            await PageReturn.show(raise: { AXUIElementPerformAction(home, kAXRaiseAction as CFString) },
+                                  select: { AXUIElementPerformAction(selected, kAXPressAction as CFString) })
+        }
         return true
     }
 
@@ -153,6 +156,20 @@ final class TabLoans {
 private struct AXUIElementBox {
     let element: AXUIElement
     init(_ element: AXUIElement) { self.element = element }
+}
+
+/// Shows the page a window had before a tab came back to it. Chrome does not draw the page of
+/// a window that is covered: it stays black, also in Skybridge's preview, until the window is
+/// next in view. So the window comes up first and stays up for as long as drawing takes.
+enum PageReturn {
+    static let drawing: Duration = .milliseconds(300)
+
+    @MainActor static func show(raise: () -> Void, select: () -> Void,
+                                pause: (Duration) async -> Void = { try? await Task.sleep(for: $0) }) async {
+        raise()
+        select()
+        await pause(drawing)
+    }
 }
 
 /// The browser's own menus. Seen in Chrome 159 in English; in another language the commands
