@@ -20,6 +20,7 @@ struct SkybridgeApp: App {
         .defaultSize(width: 1200, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            UpdateCommands()
             CommandMenu("Desktop") {
                 Button("Show Skybridge") { DesktopSession.shared.show() }
                     .keyboardShortcut("0")
@@ -121,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             restore.isEnabled = DesktopSession.shared.arranged
             menu.addItem(withTitle: "Turn Skybridge off and stop capture", action: #selector(returnToMac), keyEquivalent: "").target = self
             menu.addItem(.separator())
+            menu.addItem(withTitle: UpdateCheck.shared.title, action: #selector(checkForUpdates), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Quit Skybridge", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
             statusItem?.menu = menu
             statusItem?.button?.performClick(nil)
@@ -145,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     @objc private func restoreWindows() { DesktopSession.shared.restore() }
+    @objc private func checkForUpdates() { UpdateCheck.shared.checkNow() }
     @objc private func returnToMac() { DesktopSession.shared.exit() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -152,6 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         installStatusItem()
+        Task { await UpdateCheck.shared.runDaily() }
 
         // Imagery is cleared whenever the screen locks, the session switches or the Mac sleeps.
         let workspace = NSWorkspace.shared.notificationCenter

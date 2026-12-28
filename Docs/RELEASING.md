@@ -43,3 +43,5 @@ write access can see, and do the download check above on the draft's file:
         --draft --target "$(git rev-parse HEAD)" --title "Skybridge 0.1.0" --notes-file <notes>
 
 Then publish it with `gh release edit v0.1.0 --draft=false`. This is the public step.
+The app's update check reads the newest published release, so the tag must be `v` plus the
+app's version, such as `v0.2.0`. Drafts and pre-releases are not offered to anyone.

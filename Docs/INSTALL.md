@@ -57,7 +57,12 @@ permissions back later. The README explains
 
 ## Update or remove
 
-To update, quit Skybridge and drag the new version into Applications, replacing the old one.
+To update, choose **Skybridge → Check for Updates…**, or right-click the menu bar icon and
+choose it there. If there is a new version, **Open Download Page** takes you to it. Open the
+disk image, quit Skybridge, drag the new version into Applications and choose **Replace**.
+Your settings stay, and so should both permissions.
+
+Turn on **Skybridge → Check for Updates Daily** to be told about new versions.
 
 To remove it, quit Skybridge, move it to the Trash, and remove it from both lists in
 Privacy & Security. Its settings are in `~/Library/Application Support/Skybridge`.
