@@ -72,11 +72,11 @@ final class DesktopSession {
     private func reportNotPutBack(_ failed: Int) {
         if failed > 0 { issue = failed == 1 ? "One window could not be put back." : "\(failed) windows could not be put back." }
     }
-    var presenting: Bool { original != nil }
+    var presenting: Bool { bars.hidden }
     /// True from lock, sleep or a user switch until the person is back. Previews that
     /// start by default must not start while nobody is looking.
     var screenAway = false
-    private var original: NSApplication.PresentationOptions?
+    private var bars = GridBars()
 
     func install(_ window: NSWindow) {
         guard self.window !== window else { return }
@@ -191,8 +191,8 @@ final class DesktopSession {
         returnPanel?.close()
         returnPanel = nil
         guard let window, let screen = NSScreen.main ?? window.screen else { return }
-        if original == nil {
-            original = NSApp.presentationOptions
+        if !presenting {
+            bars.willHide(from: NSApp.presentationOptions)
             // Coming back soon after leaving, macOS can still report the bars as hidden.
             // A larger area on the same display is that late answer, so keep the first one.
             if desktopArea.map({ $0.display != screen.frame || !screen.visibleFrame.contains($0.visible) }) ?? true {
@@ -252,8 +252,7 @@ final class DesktopSession {
         awaitingPickerFocus = false
         pickerReturn?.cancel()
         pickerReturn = nil
-        if let original { NSApp.presentationOptions = original }
-        original = nil
+        if let before = bars.finish() { NSApp.presentationOptions = before }
     }
 
     @ObservationIgnored private var returnPanel: NSPanel?
@@ -362,6 +361,22 @@ final class DesktopSession {
         AppDelegate.store?.stopCaptureAndPurge()
         leave()
         NSApp.hide(nil)
+    }
+}
+
+/// What the menu bar and Dock were before the grid hid them.
+struct GridBars {
+    private var before: NSApplication.PresentationOptions?
+    var hidden: Bool { before != nil }
+
+    mutating func willHide(from current: NSApplication.PresentationOptions) { before = current }
+
+    /// The value to put back. The grid counts as closed before the caller applies it: macOS
+    /// reports the bars coming back as a screen change while they are being set, and an open
+    /// grid answers a screen change by hiding them again.
+    mutating func finish() -> NSApplication.PresentationOptions? {
+        defer { before = nil }
+        return before
     }
 }
 

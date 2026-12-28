@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Testing
 @testable import Skybridge
 
@@ -31,5 +31,18 @@ import Testing
         #expect(DockCurtainRule.shows(false, pointer: CGPoint(x: 900, y: 0), area: bottom))
         // Another display below this one is not this Dock.
         #expect(!DockCurtainRule.shows(false, pointer: CGPoint(x: 900, y: -200), area: bottom))
+    }
+
+    /// Seen live: after the grid, the menu bar and Dock hid again whenever Skybridge became
+    /// the active app, such as when dragging the Stack's edge.
+    @Test func theGridIsClosedBeforeTheBarsComeBack() {
+        var bars = GridBars()
+        #expect(!bars.hidden && bars.finish() == nil)
+        bars.willHide(from: [])
+        #expect(bars.hidden)
+        let before = bars.finish()
+        // This is the moment the caller applies `before` and macOS reports a screen change.
+        #expect(before == [] && !bars.hidden)
+        #expect(bars.finish() == nil)
     }
 }
