@@ -9,7 +9,6 @@ import SwiftUI
 struct SkybridgeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = Composition.makeStore()
-    @AppStorage(DesktopBackdrop.storageKey) private var backdrop = DesktopBackdrop.standard.rawValue
 
     var body: some Scene {
         Window("Skybridge", id: "workspace") {
@@ -20,6 +19,10 @@ struct SkybridgeApp: App {
         .defaultSize(width: 1200, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { DesktopSession.shared.openSettings() }
+                    .keyboardShortcut(",")
+            }
             UpdateCommands()
             CommandMenu("Desktop") {
                 Button("Show Skybridge") { DesktopSession.shared.show() }
@@ -29,8 +32,8 @@ struct SkybridgeApp: App {
                 Button("Return to Mac") { DesktopSession.shared.exit() }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
                 Divider()
-                Picker("Background", selection: $backdrop) {
-                    ForEach(DesktopBackdrop.allCases) { Text($0.name).tag($0.rawValue) }
+                Picker("Color scheme", selection: Bindable(BackdropChoice.shared).current) {
+                    ForEach(DesktopBackdrop.allCases) { Text($0.name).tag($0) }
                 }
             }
         }
@@ -122,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             restore.isEnabled = DesktopSession.shared.arranged
             menu.addItem(withTitle: "Turn Skybridge off and stop capture", action: #selector(returnToMac), keyEquivalent: "").target = self
             menu.addItem(.separator())
+            menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self
             if Updates.shared.isConfigured {
                 let update = menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
                 update.target = self
@@ -149,6 +153,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             config.promptsUserIfNeeded = false
             NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in }
         }
+    }
+    @objc private func openSettings() {
+        enterSkybridge()
+        DesktopSession.shared.openSettings()
     }
     @objc private func restoreWindows() { DesktopSession.shared.restore() }
     @objc private func checkForUpdates() { Updates.shared.check() }
@@ -264,5 +272,24 @@ enum MenuBarIcon {
             return mark
         }
         return NSImage(systemSymbolName: "square.grid.2x2.fill", accessibilityDescription: "Skybridge")
+    }
+}
+
+/// The app icon beside the name. Falls back like the menu bar mark outside the app bundle.
+struct SkybridgeLogo: View {
+    static let resource = "Skybridge"
+    static var bundle = Bundle.main
+    let size: CGFloat
+    private static let image = bundle.image(forResource: resource)
+
+    var body: some View {
+        Group {
+            if let image = Self.image {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                Image(systemName: "square.grid.2x2.fill").resizable().padding(size * 0.2)
+            }
+        }
+        .frame(width: size, height: size).accessibilityHidden(true)
     }
 }

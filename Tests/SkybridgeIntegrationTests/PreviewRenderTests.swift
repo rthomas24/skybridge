@@ -132,4 +132,79 @@ private struct SampleWindow: View {
         let png = try #require(image.representation(using: .png, properties: [:]))
         try png.write(to: URL(fileURLWithPath: output), options: .atomic)
     }
+
+    /// Set SKYBRIDGE_QA_WORKSPACES to a folder to export the header and the editor.
+    @Test func theHeaderAndTheWorkspaceEditorDraw() async throws {
+        _ = NSApplication.shared
+        let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources")
+        SkybridgeLogo.bundle = try #require(Bundle(url: resources))
+        #expect(SkybridgeLogo.bundle.image(forResource: SkybridgeLogo.resource) != nil)
+        guard let folder = ProcessInfo.processInfo.environment["SKYBRIDGE_QA_WORKSPACES"], !folder.isEmpty else { return }
+        let store = WorkspaceStore()
+        let backend = PreviewBackend()
+        let model = MapFeature.install(into: store, backend: backend, discovery: PreviewDiscovery(windows: backend.windows))
+        defer { store.stopCaptureAndPurge() }
+        await model.refresh()
+        for _ in backend.windows { await model.pickWindow() }
+        for _ in 0..<100 where model.frames.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        let suite = "WorkspaceRender.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = WorkflowLibrary(defaults: defaults)
+        let trip = try #require(library.save("Portland trip", windows: Array(store.sources.prefix(2)), in: store))
+        _ = library.save("Planning", windows: store.sources, in: store)
+
+        func bar(_ width: CGFloat) -> some View {
+            HStack(spacing: 10) {
+                SkybridgeLogo(size: 36)
+                Text("Skybridge").font(.system(size: 19, weight: .semibold)).fixedSize()
+                WorkspaceBar(store: store, library: library, active: trip.id, showsAll: false,
+                             accent: DesktopBackdrop.sunset.accent, create: {}, open: { _ in }, edit: { _ in },
+                             remove: { _ in }, showAll: {}).padding(.leading, 10).layoutPriority(1)
+                Spacer()
+                Text("Permissions").fixedSize()
+            }
+            .padding(20).frame(width: width, height: 90).buttonStyle(.plain).foregroundStyle(.white)
+            .background(DesktopBackdrop.sunset.gradient).preferredColorScheme(.dark)
+        }
+        try write(bar(1300), CGSize(width: 1300, height: 90), to: folder + "/bar-wide.png")
+        try write(bar(640), CGSize(width: 640, height: 90), to: folder + "/bar-narrow.png")
+        // The sample windows belong to no running app, so hand all of them over as chosen.
+        for (name, entry) in [("create", nil), ("edit", trip)] as [(String, WorkflowLibrary.Entry?)] {
+            let editor = WorkspaceEditor(store: store, map: model, apps: [], library: library,
+                                         edit: WorkspaceEdit(entry: entry, chosen: store.sources), saved: { _ in })
+            try write(editor.background(Color(white: 0.13)), CGSize(width: 880, height: 620), to: folder + "/\(name).png")
+        }
+    }
+
+    /// Set SKYBRIDGE_QA_SETTINGS to a folder to export the settings and the grid in each color scheme.
+    @Test func everyColorSchemeDraws() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["SKYBRIDGE_QA_SETTINGS"], !folder.isEmpty else { return }
+        _ = NSApplication.shared
+        let store = WorkspaceStore()
+        let backend = PreviewBackend()
+        let model = MapFeature.install(into: store, backend: backend, discovery: PreviewDiscovery(windows: backend.windows))
+        let before = BackdropChoice.shared.current
+        defer { store.stopCaptureAndPurge(); BackdropChoice.shared.current = before }
+        await model.refresh()
+        for _ in backend.windows { await model.pickWindow() }
+        for _ in 0..<100 where model.frames.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        for backdrop in DesktopBackdrop.allCases {
+            BackdropChoice.shared.current = backdrop
+            try write(SettingsPanel().background(Color(white: 0.13)), CGSize(width: 380, height: 540),
+                      to: folder + "/settings-\(backdrop.rawValue).png")
+            try write(RootView(store: store), CGSize(width: 1440, height: 800), to: folder + "/grid-\(backdrop.rawValue).png")
+        }
+    }
+
+    private func write(_ view: some View, _ size: CGSize, to path: String) throws {
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = CGRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        try #require(image.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path))
+    }
 }
