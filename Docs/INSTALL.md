@@ -22,7 +22,8 @@ download does not show that message.
 
 ## Allow live previews
 
-Skybridge opens on a screen titled **Turn on live previews**.
+Skybridge opens on a screen titled **Turn on live previews**. It lives in the menu bar at
+the top of the screen and has no Dock icon. To quit it, right-click that icon.
 
 **Screen Recording (needed for previews)**
 
@@ -57,10 +58,10 @@ permissions back later. The README explains
 
 ## Update or remove
 
-To update, choose **Skybridge → Check for Updates…**, or right-click the menu bar icon and
-choose it there. If there is a new version, choose **Install Update** and Skybridge replaces
+To update, right-click the menu bar icon and choose **Check for Updates…**. If there is a new version, choose **Install Update** and Skybridge replaces
 itself and reopens. Your settings stay, and so should both permissions. Skybridge also asks
-once whether it may check by itself.
+once whether it may check by itself. When it finds a new version that way, an arrow
+appears beside the menu bar icon.
 
 You can always update by hand instead: quit Skybridge, drag the new version from the
 [Releases page](https://github.com/rthomas24/skybridge/releases) into Applications and

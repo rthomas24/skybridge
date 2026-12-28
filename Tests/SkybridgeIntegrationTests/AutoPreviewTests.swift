@@ -87,6 +87,23 @@ import Testing
         #expect(StatusItemClick.action(rightButton: true, control: false, showing: true) == .menu)
     }
 
+    @Test func menuBarIconShowsAlertsAndAWaitingUpdate() {
+        let quiet = StatusItemLabel(attention: 0, update: nil)
+        #expect(quiet.title.isEmpty && quiet.toolTip.contains("Right-click for more"))
+        #expect(StatusItemLabel(attention: 2, update: nil).title == " 2")
+        let update = StatusItemLabel(attention: 0, update: "0.2.0")
+        #expect(update.title == " ↑" && update.toolTip.contains("0.2.0 is available"))
+        let both = StatusItemLabel(attention: 1, update: "0.2.0")
+        #expect(both.title == " 1 ↑" && both.toolTip.hasPrefix("1 needs attention. Skybridge 0.2.0"))
+    }
+
+    /// Without this in the bundle, a Dock icon shows for a moment at every launch.
+    @Test func theAppBundleAsksForNoDockIcon() throws {
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../scripts/make-app.sh")
+        #expect(try String(contentsOf: script, encoding: .utf8).contains("<key>LSUIElement</key><true/>"))
+    }
+
     @Test func firstOpenScreenIsShortAndNamesWhatEachPermissionIsFor() {
         #expect(PermissionCopy.screen.badge == "Needed")
         #expect(PermissionCopy.control.badge.contains("Optional") && PermissionCopy.control.badge.contains("recommended"))

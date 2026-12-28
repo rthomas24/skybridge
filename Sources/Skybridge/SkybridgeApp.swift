@@ -19,11 +19,25 @@ struct SkybridgeApp: App {
         .defaultSize(width: 1200, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            // Closing the grid would leave the menu bar icon with nothing to open.
+            CommandGroup(replacing: .saveItem) {
+                Button("Close") {
+                    if let key = NSApp.keyWindow, key !== DesktopSession.shared.window {
+                        key.performClose(nil)
+                    } else {
+                        DesktopSession.shared.exit()
+                    }
+                }
+                .keyboardShortcut("w")
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { DesktopSession.shared.openSettings() }
                     .keyboardShortcut(",")
             }
-            UpdateCommands()
+            // Minimizing would leave an empty screen and a picture of the grid in the Dock.
+            CommandGroup(replacing: .windowSize) {}
+            // Skybridge has no menus on screen. These are here for their shortcuts, which work
+            // while it is in front. Every command is also behind the menu bar icon.
             CommandMenu("Desktop") {
                 Button("Show Skybridge") { DesktopSession.shared.show() }
                     .keyboardShortcut("0")
@@ -31,10 +45,6 @@ struct SkybridgeApp: App {
                     .disabled(!DesktopSession.shared.arranged)
                 Button("Return to Mac") { DesktopSession.shared.exit() }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
-                Divider()
-                Picker("Color scheme", selection: Bindable(BackdropChoice.shared).current) {
-                    ForEach(DesktopBackdrop.allCases) { Text($0.name).tag($0) }
-                }
             }
         }
     }
@@ -87,7 +97,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         guard let button = item.button else { return }
         button.image = MenuBarIcon.image()
-        button.toolTip = "Click to turn Skybridge on or off. Right-click for more."
         button.target = self
         button.action = #selector(statusItemClicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -95,13 +104,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A count beside the icon shows that something needs attention even while
         // Skybridge is off screen.
         Attention.shared.changed = { [weak self] count in
-            guard let button = self?.statusItem?.button else { return }
-            button.title = count > 0 ? " \(count)" : ""
-            button.imagePosition = count > 0 ? .imageLeading : .imageOnly
-            button.toolTip = count > 0
-                ? (count == 1 ? "1 needs attention." : "\(count) need attention.") + " Click to open Skybridge."
-                : "Click to turn Skybridge on or off. Right-click for more."
+            self?.attention = count
+            self?.labelStatusItem()
         }
+        Updates.shared.waitingChanged = { [weak self] in self?.labelStatusItem() }
+        labelStatusItem()
+    }
+
+    private var attention = 0
+
+    private func labelStatusItem() {
+        guard let button = statusItem?.button else { return }
+        let label = StatusItemLabel(attention: attention, update: Updates.shared.waiting)
+        button.title = label.title
+        button.imagePosition = label.title.isEmpty ? .imageOnly : .imageLeading
+        button.toolTip = label.toolTip
     }
 
     @objc private func statusItemClicked() {
@@ -126,8 +143,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(withTitle: "Turn Skybridge off and stop capture", action: #selector(returnToMac), keyEquivalent: "").target = self
             menu.addItem(.separator())
             menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "About Skybridge", action: #selector(showAbout), keyEquivalent: "").target = self
             if Updates.shared.isConfigured {
-                let update = menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+                let title = Updates.shared.waiting.map { "Update to Skybridge \($0)…" } ?? "Check for Updates…"
+                let update = menu.addItem(withTitle: title, action: #selector(checkForUpdates), keyEquivalent: "")
                 update.target = self
                 update.isEnabled = Updates.shared.canCheck
             }
@@ -167,13 +186,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DesktopSession.shared.openSettings()
     }
     @objc private func restoreWindows() { DesktopSession.shared.restore() }
+    @objc private func showAbout() {
+        Foreground.bringSkybridge()
+        NSApp.orderFrontStandardAboutPanel(nil)
+    }
     @objc private func checkForUpdates() { Updates.shared.check() }
     @objc private func returnToMac() { DesktopSession.shared.exit() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Needed when launched as a bare executable (swift run) rather than from a bundle.
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate()
+        // Only the menu bar icon: no Dock icon and no place in Command-Tab. The app bundle says
+        // so too (LSUIElement), so no Dock icon flashes at launch. This covers `swift run`.
+        NSApp.setActivationPolicy(.accessory)
+        Foreground.bringSkybridge()
         installStatusItem()
         // Windows that a crash left beside a Stack that is no longer there.
         DesktopSession.shared.stackSpace.recover()
@@ -258,7 +282,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if PerfBench.shared == nil { try? AppDelegate.store?.save() }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Without a Dock icon, macOS also counts the menu bar icon's own menu as a last window.
+    /// Closing it after Return to Mac would quit Skybridge and take the icon away.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+/// What the menu bar icon says beside itself and on hover.
+struct StatusItemLabel: Equatable {
+    let title: String
+    let toolTip: String
+
+    init(attention: Int, update: String?) {
+        title = (attention > 0 ? " \(attention)" : "") + (update == nil ? "" : " ↑")
+        let alerts = attention == 0 ? nil : attention == 1 ? "1 needs attention." : "\(attention) need attention."
+        let news = update.map { "Skybridge \($0) is available. Right-click to update." }
+        let notes = [alerts, news].compactMap { $0 }
+        toolTip = notes.isEmpty ? "Click to turn Skybridge on or off. Right-click for more."
+            : (notes + ["Click to open Skybridge."]).joined(separator: " ")
+    }
 }
 
 enum StatusItemClick: Equatable {

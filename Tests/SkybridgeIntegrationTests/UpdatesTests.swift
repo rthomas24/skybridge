@@ -16,6 +16,17 @@ import Testing
         #expect(!Updates.isConfigured(["SUFeedURL": "http://example.com/appcast.xml", "SUPublicEDKey": key]))
     }
 
+    @Test func anUpdateFoundInTheBackgroundWaitsUntilItIsSeen() {
+        let updates = Updates(info: [:])
+        var changes = 0
+        updates.waitingChanged = { changes += 1 }
+        updates.found("0.2.0")
+        updates.found("0.2.0")
+        #expect(updates.waiting == "0.2.0" && changes == 1)
+        updates.seen()
+        #expect(updates.waiting == nil && changes == 2)
+    }
+
     @Test func aBuildWithoutAKeyNeverStartsTheUpdater() {
         let updates = Updates(info: [:])
         updates.start()

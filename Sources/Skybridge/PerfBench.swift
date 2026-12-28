@@ -173,7 +173,7 @@ final class PerfBench {
                 for target in targets.dropFirst() + [first] {
                     guard let binding = store.source(target.id)?.binding else { continue }
                     // A click on the Stack makes Skybridge the active app first.
-                    NSApp.activate()
+                    Foreground.bringSkybridge()
                     _ = await wait(0.5) { NSApp.isActive }
                     await open(target.id, binding: binding, stack: true, name: "open.stack")
                     try? await Task.sleep(for: .milliseconds(350))
@@ -195,7 +195,7 @@ final class PerfBench {
             if await wait(20, { fixtures(PerfBench.lateBundle).contains { map.thumbnail(for: $0) != nil } }) {
                 record("newWindow.previewReady", Self.now - start)
             } else { count("newWindow.timeout") }
-            NSApp.activate()
+            Foreground.bringSkybridge()
             try? await Task.sleep(for: .seconds(1))
             let quit = Self.now
             app?.terminate()

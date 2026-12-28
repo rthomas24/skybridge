@@ -76,8 +76,10 @@ icons belong to their owners, who have no connection to Skybridge and do not end
 
 - **Live previews by default.** Open Skybridge and every window on your Mac
   appears as a live, read-only picture. There is nothing to select first.
-- **On and off from the menu bar.** Click the Skybridge icon in the menu bar to
-  enter, and click it again to go back to your Mac. Right-click for more commands.
+- **Only in the menu bar.** Skybridge has no Dock icon and is not in Command-Tab. Click
+  its icon in the menu bar to enter, and click it again to go back to your Mac.
+  Right-click for more commands, including **Quit Skybridge**. If the icon is out of
+  sight, open Skybridge again from Applications or Spotlight.
 - **Open the real thing.** Previews never take input. Click one, or its **Open**
   button, to get the real window.
 - **Work inside Skybridge.** Click a window in the grid and the real one opens
@@ -226,7 +228,7 @@ What happens to your data:
 - **Nothing about you or your windows is sent anywhere.** The only network requests are
   for updates: Skybridge reads a small file on GitHub to see whether there is a new
   version, and downloads it if you say so. It asks before it checks by itself, and you
-  can change that in the Skybridge menu. Like any web request, this shows GitHub your IP
+  can change that in **Settings**. Like any web request, this shows GitHub your IP
   address, and the version you have.
 - **Anything else watching your screen sees the previews too.** A screen share, a
   recording, or an assistant such as Skydive sees whatever Skybridge shows, and

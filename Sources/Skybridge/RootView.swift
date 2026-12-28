@@ -124,7 +124,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             access = DesktopAccess.check()
             session.finishPickerActivation()
-            // Coming back to Skybridge itself, for example with Command-Tab, shows the grid.
+            // Coming back to Skybridge itself, for example by opening the app again, shows the grid.
             if session.silo.active && session.silo.settled { session.show() }
             if session.presenting { stacked = false }
             Task { await autoPreview() }
@@ -321,7 +321,7 @@ struct RootView: View {
         // on that several times faster than on a request to switch apps. The request
         // below still goes out, and confirms the result either way.
         let direct = LiveSiloSystem.bringForward(current)
-        if !direct, !NSApp.isActive { NSApp.activate() }
+        if !direct, !NSApp.isActive { Foreground.bringSkybridge() }
         Task {
             // Only a request to switch apps needs Skybridge to be the active app first.
             // With Accessibility the window is brought forward directly.

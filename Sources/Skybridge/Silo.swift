@@ -491,9 +491,14 @@ final class LiveSiloHandle: SiloHandle {
     }
 }
 
-/// Makes another app the front app.
+/// Makes another app, or Skybridge itself, the front app.
 @MainActor
 enum Foreground {
+    /// Seen live on macOS 26.5: without a Dock icon, plain `NSApp.activate()` is declined at
+    /// launch, after a click on the menu bar icon, and when Skydive opens Skybridge. Then the
+    /// grid shows with the Dock over it and no keyboard. This older request is granted.
+    static func bringSkybridge() { NSApp.activate(ignoringOtherApps: true) }
+
     /// The Stack and the switcher never make Skybridge the active app, and macOS declines a
     /// cooperative request from an app that is not. So the app itself is asked first.
     static func bring(_ app: NSRunningApplication) {

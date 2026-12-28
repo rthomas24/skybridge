@@ -195,7 +195,7 @@ final class DesktopSession {
                 case .yieldFocus, .wait: continue
                 case .ready: self.finishPickerActivation()
                 case .raise:
-                    if !NSApp.isActive { NSApp.activate() }
+                    if !NSApp.isActive { Foreground.bringSkybridge() }
                     window.makeKeyAndOrderFront(nil)
                     window.orderFrontRegardless()
                 }
@@ -235,7 +235,7 @@ final class DesktopSession {
             window.orderFrontRegardless()
         }
         PerfBench.time("show.activate") {
-            NSApp.activate()
+            Foreground.bringSkybridge()
             NSApp.presentationOptions = DockChoice.bars(alwaysShows: DockChoice.shared.alwaysShows)
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(nil)

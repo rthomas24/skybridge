@@ -10,8 +10,15 @@ final class Updates {
     static let shared = Updates()
 
     @ObservationIgnored private var controller: SPUStandardUpdaterController?
-    @ObservationIgnored private var watching: NSKeyValueObservation?
+    @ObservationIgnored private var watching: [NSKeyValueObservation] = []
+    @ObservationIgnored private let reminder = UpdateReminder()
     private(set) var canCheck = false
+    /// The version of an update found in the background that the person has not seen yet.
+    private(set) var waiting: String? {
+        didSet { if waiting != oldValue { waitingChanged() } }
+    }
+    @ObservationIgnored var waitingChanged: () -> Void = {}
+    private var automatic = false
     let isConfigured: Bool
 
     init(info: [String: Any] = Bundle.main.infoDictionary ?? [:]) {
@@ -26,34 +33,48 @@ final class Updates {
 
     func start() {
         guard isConfigured, controller == nil else { return }
-        let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: reminder)
         self.controller = controller
-        watching = controller.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { updater, _ in
-            MainActor.assumeIsolated { Updates.shared.canCheck = updater.canCheckForUpdates }
-        }
+        watching = [
+            controller.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
+                MainActor.assumeIsolated { self?.canCheck = updater.canCheckForUpdates }
+            },
+            controller.updater.observe(\.automaticallyChecksForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
+                MainActor.assumeIsolated { self?.automatic = updater.automaticallyChecksForUpdates }
+            },
+        ]
     }
 
     func check() {
-        NSApp.activate()
+        Foreground.bringSkybridge()
         controller?.checkForUpdates(nil)
     }
 
     var checksAutomatically: Bool {
-        get { controller?.updater.automaticallyChecksForUpdates ?? false }
+        get { automatic }
         set { controller?.updater.automaticallyChecksForUpdates = newValue }
     }
+
+    func found(_ version: String) { waiting = version }
+    func seen() { waiting = nil }
 }
 
-struct UpdateCommands: Commands {
-    var body: some Commands {
-        CommandGroup(after: .appInfo) {
-            if Updates.shared.isConfigured {
-                Button("Check for Updates…") { Updates.shared.check() }
-                    .disabled(!Updates.shared.canCheck)
-                Toggle("Check for Updates Automatically", isOn: Binding(
-                    get: { Updates.shared.checksAutomatically },
-                    set: { Updates.shared.checksAutomatically = $0 }))
-            }
-        }
+/// An app without a Dock icon has no icon to bounce, and Sparkle would open its window behind
+/// everything else. An update found in the background is marked on the menu bar icon instead.
+@MainActor
+private final class UpdateReminder: NSObject, @preconcurrency SPUStandardUserDriverDelegate {
+    var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem,
+                                                              andInImmediateFocus immediateFocus: Bool) -> Bool {
+        immediateFocus
     }
+
+    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
+                                                   state: SPUUserUpdateState) {
+        if !handleShowingUpdate { Updates.shared.found(update.displayVersionString) }
+    }
+
+    func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) { Updates.shared.seen() }
+    func standardUserDriverWillFinishUpdateSession() { Updates.shared.seen() }
 }

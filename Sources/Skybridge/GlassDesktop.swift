@@ -112,7 +112,7 @@ struct BackdropPicker: View {
     }
 }
 
-/// Opened from the button in the header, the app menu, and the menu bar icon.
+/// Opened from the button in the header, with ⌘, and from the menu bar icon.
 struct SettingsPanel: View {
     private let choice = BackdropChoice.shared
     @Bindable private var dock = DockChoice.shared
@@ -151,6 +151,18 @@ struct SettingsPanel: View {
             }
             .toggleStyle(.switch)
             .onChange(of: skydive.opens) { SkydiveWatch.shared.set(skydive.opens) }
+            if Updates.shared.isConfigured {
+                Divider()
+                Toggle(isOn: Bindable(Updates.shared).checksAutomatically) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Updates").font(.headline)
+                        Text("Checks for a new version by itself and marks the menu bar icon when there is one.")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.switch)
+            }
         }
         .foregroundStyle(.white)
         .padding(20).frame(width: 380)
