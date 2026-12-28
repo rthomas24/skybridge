@@ -6,7 +6,11 @@ import SwiftUI
 struct RootView: View {
     let store: WorkspaceStore
     @State private var session = DesktopSession.shared
-    @State private var order: [String] = []
+    /// Shared with the Stack, where the person can drag windows into another order.
+    private var order: [String] {
+        get { session.order }
+        nonmutating set { session.order = newValue }
+    }
     @State private var focus = false
     @State private var showPermissions = false
     @State private var access = DesktopAccess.check()
@@ -349,11 +353,17 @@ struct RootView: View {
     private func stackPanel(current: SourceID?, unconfirmed: Bool = false) -> SourceStack {
         SourceStack(store: store, map: map, sources: ordered, current: current,
                     unconfirmed: unconfirmed, includesNewWindows: group == nil,
+                    order: { session.order }, reorder: reorder,
                     open: openWindow, openTab: openTab, back: {
                         opening = nil
                         stacked = false
                         session.show()
                     })
+    }
+
+    /// The person dragged a window to another place in the Stack.
+    private func reorder(_ windows: [String]) {
+        session.order = Reorder.refill(session.order, with: windows)
     }
 
     /// Leaves the grid for another app: the Stack if it is on, otherwise the button back.
@@ -395,6 +405,7 @@ struct RootView: View {
             // Read afresh: moving a window to this display changes its binding.
             SourceStack(store: store, map: map, sources: sources.compactMap { store.source($0.id) },
                         current: sourceOnStage(silo.current), includesNewWindows: everything,
+                        order: { session.order }, reorder: reorder,
                         open: openWindow, openTab: openTab, back: { session.show() })
         }
     }

@@ -66,6 +66,8 @@ enum TabStrip {
 final class BrowserTabs {
     static let shared = BrowserTabs()
     private(set) var tabs: [BrowserTab] = []
+    /// The same tabs in the person's order, for the tab lists.
+    private(set) var rows: [TabRow] = []
     /// True when a supported browser is running but Accessibility is not allowed.
     private(set) var needsAccess = false
 
@@ -74,6 +76,7 @@ final class BrowserTabs {
     /// Called when a reading is done.
     @ObservationIgnored var afterReading: (() -> Void)?
 
+    @ObservationIgnored private var order = TabOrder()
     @ObservationIgnored private var reading = false
     /// Goes up when the tabs are cleared, so a reading already under way is thrown away.
     @ObservationIgnored private var epoch = 0
@@ -93,7 +96,7 @@ final class BrowserTabs {
             reading = false
             guard started == epoch else { return }
             strips = found.strips
-            update(found.tabs, needsAccess: false)
+            update(found.tabs, rows: order.follow(found.tabs), needsAccess: false)
             afterReading?()
         }
     }
@@ -124,8 +127,16 @@ final class BrowserTabs {
 
     func clear() { epoch += 1; strips = []; TabIcons.shared.clear(); update([], needsAccess: false) }
 
-    private func update(_ next: [BrowserTab], needsAccess access: Bool) {
+    /// The person dragged a tab to another place in the list. The browser keeps its own order.
+    func reorder(_ keys: [Int]) {
+        order.arrange(keys)
+        rows = Reorder.sort(rows, by: keys, key: \.id)
+    }
+
+    /// Clearing the list keeps the person's order, for when the tabs are read again.
+    private func update(_ next: [BrowserTab], rows ordered: [TabRow] = [], needsAccess access: Bool) {
         if tabs != next { tabs = next }
+        if rows != ordered { rows = ordered }
         if needsAccess != access { needsAccess = access }
     }
 
@@ -223,7 +234,8 @@ final class BrowserTabs {
     }
 }
 
-/// Every open tab as a one-click button. A wrapping strip in the main view and in Stack.
+/// Every open tab as a one-click button: a strip in the main view, and in Stack a list that
+/// the person can drag into another order.
 struct BrowserTabStrip: View {
     let compact: Bool
     let open: (BrowserTab) -> Void
@@ -237,24 +249,34 @@ struct BrowserTabStrip: View {
                     .font(.callout.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 7)
                     .background(.white.opacity(0.1), in: Capsule())
             }.buttonStyle(.plain)
-        } else if !model.tabs.isEmpty {
-            ScrollView(compact ? .vertical : .horizontal, showsIndicators: false) {
-                if compact {
-                    VStack(spacing: 4) { ForEach(model.tabs) { chip($0) } }
-                } else {
+        } else if !model.rows.isEmpty {
+            if compact {
+                GeometryReader { proxy in
+                    ReorderList(items: model.rows, frames: Self.frames(count: model.rows.count, width: proxy.size.width),
+                                size: proxy.size, scrolls: true, indicators: false, moved: model.reorder) { row, clicks in
+                        chip(row.tab) { clicks.click { open(row.tab) } }
+                    }
+                }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        Label("\(model.tabs.count) tabs", systemImage: "rectangle.stack")
+                        Label("\(model.rows.count) tabs", systemImage: "rectangle.stack")
                             .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-                        ForEach(model.tabs) { chip($0) }
+                        ForEach(model.rows) { row in chip(row.tab) { open(row.tab) } }
                     }.padding(.horizontal, 2)
                 }
+                .frame(maxHeight: 34)
             }
-            .frame(maxHeight: compact ? .infinity : 34)
         }
     }
 
-    func chip(_ tab: BrowserTab) -> some View {
-        Button { open(tab) } label: {
+    /// One row of 28 points for each tab, 4 apart.
+    static func frames(count: Int, width: CGFloat) -> [CGRect] {
+        (0..<count).map { CGRect(x: 0, y: CGFloat($0) * 32, width: width, height: 28) }
+    }
+
+    func chip(_ tab: BrowserTab, press: @escaping () -> Void) -> some View {
+        Button(action: press) {
             HStack(spacing: 6) {
                 if let icon = TabIcons.shared.icon(for: tab) ?? AppIcons.shared.icon(processID: tab.processID, name: tab.appName) {
                     AppIcon(image: icon, size: 16)

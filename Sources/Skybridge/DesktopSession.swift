@@ -13,6 +13,8 @@ final class DesktopSession {
     var arranged = false
     var expanded: String?
     var stackView: SourceStack?
+    /// The person's order of the windows, by source, for the grid and the Stack.
+    var order: [String] = []
     /// The person turned the Stack on and has not turned it off. It is hidden while they are
     /// inside Skybridge and comes back when they go to another app.
     var stackOn = false {

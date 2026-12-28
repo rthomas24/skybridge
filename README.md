@@ -57,7 +57,8 @@ switcher on the left, and **Back to grid** shows them all again.
 
 Stack has its own section on the right of your normal desktop, with a live card for
 each window. Windows that reach into it are moved left, and go back when you turn Stack
-off. Click a card to bring that window to the front.
+off. Click a card to bring that window to the front, or hold and drag it to change the
+order.
 
 ![Stack beside the desktop: one click on a card brings its window forward](Docs/media/stack.gif)
 
@@ -154,7 +155,8 @@ rebuild. Use a real signing identity to keep them.
   Windows in full screen, minimized or on another Space, and two windows of one app
   with the same title and place, open on the desktop instead.
 - **Stack** opens the first window and shows a card for each window beside your desktop.
-  Click a preview there to switch, or go back to the grid.
+  Click a preview there to switch, or go back to the grid. Hold and drag a preview to
+  change the order, which the grid then shows too, until you quit Skybridge.
   With Accessibility it has its own section on the right: windows that reach into it
   are moved left, and narrowed only if they are too wide, then put back when you turn
   Stack off. Drag its left edge to change the width. A window that cannot get narrow
@@ -166,7 +168,8 @@ rebuild. Use a real signing identity to keep them.
   while Chrome is running. This needs Accessibility access. Tabs are listed by
   title only, with no picture of background tabs. Safari and Firefox are not
   supported, other Chromium browsers are untested, and tabs in minimized windows
-  or on other Spaces may be missing.
+  or on other Spaces may be missing. Hold and drag a tab in Stack to change the order of
+  the list. Chrome keeps its own order.
   Each shows its website's icon, cut from the picture Skybridge already takes of the
   Chrome window, so no site is contacted and no browser file is read. A tab shows
   Chrome's icon when its own cannot be seen, such as when the tab is very narrow.
