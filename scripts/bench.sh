@@ -30,8 +30,8 @@ PLIST
     codesign --force --sign - "$app" 2>/dev/null
 }
 swiftc -O -parse-as-library probes/Fixtures.swift -o "$OUT/fixtures-bin"
-fixture "Bench Fixtures" dev.skybridge.Fixtures
-fixture "Bench Fixtures Late" dev.skybridge.FixturesLate
+fixture "Bench Fixtures" dev.skybridge.BenchFixtures
+fixture "Bench Fixtures Late" dev.skybridge.BenchFixturesLate
 
 if [ "${SKYBRIDGE_BENCH_SKIP_BUILD:-0}" != 1 ]; then
     SKYBRIDGE_APP="$OUT/Skybridge.app" scripts/make-app.sh > "$OUT/build.log" 2>&1 || { tail -30 "$OUT/build.log"; exit 1; }

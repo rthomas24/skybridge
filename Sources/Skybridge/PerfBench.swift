@@ -14,8 +14,8 @@ final class PerfBench {
 
     enum Request { case open(SourceID, stack: Bool), back }
     static let request = Notification.Name("Skybridge.bench.request")
-    nonisolated static let fixtureBundle = "dev.skybridge.Fixtures"
-    nonisolated static let lateBundle = "dev.skybridge.FixturesLate"
+    nonisolated static let fixtureBundle = "dev.skybridge.BenchFixtures"
+    nonisolated static let lateBundle = "dev.skybridge.BenchFixturesLate"
 
     private let output: String
     private let launched = ProcessInfo.processInfo.systemUptime
@@ -88,7 +88,15 @@ final class PerfBench {
 
         // Startup: from launch until every fixture window shows a picture.
         guard await wait(20, { fixtures().count >= 2 && drawn(fixtures()) }) else {
-            return finish(error: "The fixture windows never showed a preview.")
+            return finish(error: "The fixture windows never showed a preview: \(fixtures().count) found, "
+                + "\(fixtures().filter { lastDrawn[$0.id] != nil }.count) drawn, "
+                + "\(store.sources.filter { $0.bundleID == PerfBench.fixtureBundle }.count) known. "
+                + "sources \(store.sources.count), allowed \(store.sources.filter { $0.pixelConsent == .pixelsAllowed }.count), "
+                + "drawn \(lastDrawn.count), mode \(map.capture.mode), stopped \(map.capture.isStopped), "
+                + "auth \(map.capture.authorization), streams \(map.capture.activeStreamCount), "
+                + "states \(Dictionary(grouping: map.capture.streamStates.values, by: { "\($0)" }).mapValues(\.count)), "
+                + "presenting \(DesktopSession.shared.presenting), active \(NSApp.isActive), hidden \(NSApp.isHidden), "
+                + "away \(DesktopSession.shared.screenAway), notice \(map.notice ?? "-"), issue \(DesktopSession.shared.issue ?? "-")")
         }
         record("startup.fixturesDrawn", Self.now - launched)
         let targets = fixtures()
