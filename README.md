@@ -47,7 +47,7 @@ Click the icon in the menu bar and every open window is on one screen, live. Cli
 and the real app opens by itself inside Skybridge. The other windows wait in the
 switcher on the left, and **Back to grid** shows them all again.
 
-![From a crowded desk to the grid, into one app, to another and back](Docs/media/skybridge-view.gif)
+![From a crowded desk to the grid, into one app and on to two others](Docs/media/skybridge-view.gif)
 
 | A normal desk: most windows are covered | One app open inside Skybridge |
 |---|---|
@@ -64,8 +64,7 @@ off. Click a card to bring that window to the front.
 ![Stack on the right of the desktop, with Chrome's tabs listed under the cards](Docs/media/stack.jpg)
 
 Full-size clips: [Skybridge view](Docs/media/skybridge-view.mp4),
-[Stack](Docs/media/stack.mp4), [needs attention](Docs/media/needs-attention.mp4),
-[Arrange windows](Docs/media/arrange.mp4).
+[Stack](Docs/media/stack.mp4) and [needs attention](Docs/media/needs-attention.mp4).
 
 **About these pictures.** They show Skybridge running with demo windows. The windows are
 stand-ins made for the recording, with invented content, and are not the real apps. The
@@ -113,12 +112,6 @@ Chrome's tabs are listed by title in both views. One click selects a tab and bri
 window forward.
 
 ![A Chrome tab opened with one click from Stack](Docs/media/tabs.jpg)
-
-### Arrange windows
-
-Two to six real windows placed side by side, with a control to put them back.
-
-![Six windows arranged side by side](Docs/media/arrange.jpg)
 
 ### First open
 
