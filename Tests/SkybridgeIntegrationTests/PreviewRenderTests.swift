@@ -6,13 +6,13 @@ import Testing
 @testable import Skybridge
 
 /// Synthetic images only. No desktop capture, Accessibility reads or system picker.
-private struct PreviewDiscovery: WindowDiscovering {
+struct PreviewDiscovery: WindowDiscovering {
     let windows: [DiscoveredWindow]
     func discoverWindows() async throws -> [DiscoveredWindow] { windows }
 }
 
-@MainActor private final class PreviewBackend: CaptureBackend {
-    let windows = ["Travel notes", "Ridership", "Calendar"].enumerated().map { i, name in
+@MainActor final class PreviewBackend: CaptureBackend {
+    var windows = ["Travel notes", "Ridership", "Calendar"].enumerated().map { i, name in
         DiscoveredWindow(binding: WindowBinding(processID: 9_000_000 + Int32(i), windowID: UInt32(i + 1)),
                          appName: name, bundleID: "test.preview.\(i)", isOnScreen: true)
     }

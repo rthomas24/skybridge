@@ -553,6 +553,7 @@ struct RootView: View {
         let name = source.map(label) ?? ""
         return HStack(spacing: 10) {
             Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+            AppIcon(image: source.flatMap { AppIcons.shared.icon(for: $0, policy: store.privacy) }, size: 20)
             Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
             Spacer()
             if let source, let signal = Attention.shared.signal(for: source) {

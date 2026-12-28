@@ -209,15 +209,20 @@ struct BrowserTabStrip: View {
         }
     }
 
-    private func chip(_ tab: BrowserTab) -> some View {
+    func chip(_ tab: BrowserTab) -> some View {
         Button { open(tab) } label: {
             HStack(spacing: 6) {
-                Image(systemName: tab.isSelected ? "circle.fill" : "globe")
-                    .font(.system(size: tab.isSelected ? 7 : 11))
-                    .foregroundStyle(tab.isSelected ? DesktopBackdrop.currentAccent : .secondary).frame(width: 12)
+                if let icon = AppIcons.shared.icon(processID: tab.processID, name: tab.appName) {
+                    AppIcon(image: icon, size: 16)
+                } else {
+                    Image(systemName: "globe").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 16)
+                }
                 Text(verbatim: String(tab.title.prefix(80))).font(.system(size: 12, weight: .medium))
                     .lineLimit(1).truncationMode(.tail)
                 if compact { Spacer(minLength: 0) }
+                if tab.isSelected {
+                    Image(systemName: "circle.fill").font(.system(size: 7)).foregroundStyle(DesktopBackdrop.currentAccent)
+                }
             }
             .padding(.horizontal, 10).frame(height: 28)
             .frame(maxWidth: compact ? .infinity : 220, alignment: .leading)
