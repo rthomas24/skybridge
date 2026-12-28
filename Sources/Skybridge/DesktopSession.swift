@@ -21,6 +21,27 @@ final class DesktopSession {
         didSet { if oldValue, !stackOn { releaseStackSpace() } }
     }
     @ObservationIgnored let stackSpace = StackSpace()
+    /// The app the person last used other than Skybridge.
+    @ObservationIgnored private var lastApp: NSRunningApplication?
+    @ObservationIgnored private var appObserver: NSObjectProtocol?
+
+    /// Pressing on the Stack makes Skybridge the active app. After a drag the person is still
+    /// working in the app they came from, so it gets the keyboard back.
+    func returnFocus() {
+        guard stackView != nil, NSApp.isActive, let lastApp, !lastApp.isTerminated else { return }
+        Foreground.bring(lastApp)
+    }
+
+    private func followApps() {
+        guard appObserver == nil else { return }
+        appObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+            MainActor.assumeIsolated { self?.lastApp = app }
+        }
+    }
     @ObservationIgnored private var stackWidth = StackLayout.width
     @ObservationIgnored private var stackKeeper: Task<Void, Never>?
 
@@ -83,6 +104,7 @@ final class DesktopSession {
     func install(_ window: NSWindow) {
         guard self.window !== window else { return }
         self.window = window
+        followApps()
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             window.standardWindowButton(kind)?.isHidden = true
         }

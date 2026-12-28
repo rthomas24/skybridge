@@ -73,6 +73,8 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
     let scrolls: Bool
     let indicators: Bool
     let moved: ([Item.ID]) -> Void
+    /// After every drag, also one that changed nothing.
+    let ended: @MainActor () -> Void
     let cell: (Item, ReorderClicks) -> Cell
 
     private struct Hold: Equatable {
@@ -85,6 +87,9 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
         let place: Int
     }
 
+    /// Its own type, because a tab's number would be taken for a place.
+    private struct Anchor: Hashable { let place: Int }
+
     /// Resets by itself, also when macOS calls the drag off.
     @GestureState private var hold: Hold?
     @State private var clicks = ReorderClicks()
@@ -92,13 +97,15 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
     private static var space: String { "reorder" }
 
     init(items: [Item], frames: [CGRect], size: CGSize, scrolls: Bool, indicators: Bool = true,
-         moved: @escaping ([Item.ID]) -> Void, @ViewBuilder cell: @escaping (Item, ReorderClicks) -> Cell) {
+         moved: @escaping ([Item.ID]) -> Void,
+         ended: @escaping @MainActor () -> Void = { DesktopSession.shared.returnFocus() }, @ViewBuilder cell: @escaping (Item, ReorderClicks) -> Cell) {
         self.items = items
         self.frames = frames
         self.size = size
         self.scrolls = scrolls
         self.indicators = indicators
         self.moved = moved
+        self.ended = ended
         self.cell = cell
     }
 
@@ -115,9 +122,9 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
                 // Show the next place in the direction of travel, so a long list can be crossed.
                 guard scrolls, let old, let new, old != new else { return }
                 let next = min(max(0, new + (new > old ? 1 : -1)), frames.count - 1)
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { scroll.scrollTo(next) }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { scroll.scrollTo(Anchor(place: next)) }
             }
-            .onChange(of: hold == nil) { _, free in if free { clicks.finished() } }
+            .onChange(of: hold == nil) { _, free in if free { clicks.finished(); ended() } }
         }
     }
 
@@ -156,7 +163,7 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
             ForEach(Array(frames.enumerated()), id: \.offset) { index, frame in
                 VStack(spacing: 0) {
                     Color.clear.frame(height: frame.minY)
-                    Color.clear.frame(height: frame.height).id(index)
+                    Color.clear.frame(height: frame.height).id(Anchor(place: index))
                 }
             }
         }
