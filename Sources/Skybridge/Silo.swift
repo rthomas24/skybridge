@@ -351,11 +351,11 @@ final class LiveSiloSystem: SiloSystem {
         guard let binding = source.binding?.window, let app = NSRunningApplication(processIdentifier: binding.processID),
               app.bundleIdentifier == source.bundleID
         else { throw TileFailure("That window is no longer available.") }
-        return try resolve(binding, app: app, name: source.appName, avoiding: avoiding)
+        return try resolve(binding, app: app, name: source.appName, avoiding: avoiding, attempts: attempts)
     }
 
     private func resolve(_ binding: WindowBinding, app: NSRunningApplication, name: String,
-                         avoiding: [any SiloHandle]) throws -> any SiloHandle {
+                         avoiding: [any SiloHandle], attempts: Int = 4) throws -> any SiloHandle {
         guard let info = Self.info(binding) else { throw TileFailure("That window is no longer available.") }
         guard info[kCGWindowIsOnscreen as String] as? Bool == true else {
             throw TileFailure("\(name)’s window is minimized, hidden or on another Space.")
