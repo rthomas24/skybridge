@@ -120,7 +120,7 @@ struct RootView: View {
         .foregroundStyle(.white)
         .background(DesktopWindow())
         .buttonStyle(.plain)
-        .onExitCommand { escape() }
+        .onEscapeKey { escape() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             access = DesktopAccess.check()
             session.finishPickerActivation()
@@ -537,6 +537,7 @@ struct RootView: View {
 
     private func escape() {
         if session.stackView != nil { stacked = false; session.show() }
+        else if showPermissions || session.showsSettings { showPermissions = false; session.showsSettings = false }
         else if picking { map.cancelPicking() }
         else if session.expanded != nil { session.expanded = nil }
         else if session.arranged { session.restore() }
