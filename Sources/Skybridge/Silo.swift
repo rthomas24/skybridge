@@ -574,7 +574,7 @@ final class SiloPanels: SiloSurface {
         backdrop.orderFrontRegardless()
         rail.orderFrontRegardless()
         curtain?.close()
-        curtain = DockCurtain(display: screen.frame, visible: visible)
+        curtain = DockChoice.shared.alwaysShows ? nil : DockCurtain(display: screen.frame, visible: visible)
     }
 
     func cover(below window: UInt32) { backdrop.order(.below, relativeTo: Int(window)) }

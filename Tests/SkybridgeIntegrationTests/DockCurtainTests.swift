@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import Skybridge
 
@@ -12,6 +13,34 @@ import Testing
         #expect(area(CGRect(x: 0, y: 0, width: 1840, height: 1050)) == CGRect(x: 1840, y: 0, width: 80, height: 1050))
         // Hidden by the person's own setting, or on another display.
         #expect(area(CGRect(x: 0, y: 0, width: 1920, height: 1050)) == nil)
+    }
+
+    @MainActor @Test func theDockHidesUnlessThePersonKeepsIt() throws {
+        let suite = "Dock.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let choice = DockChoice(defaults: defaults)
+        #expect(!choice.alwaysShows)
+        choice.alwaysShows = true
+        #expect(DockChoice(defaults: defaults).alwaysShows)
+        #expect(DockChoice.bars(alwaysShows: false) == [.autoHideDock, .autoHideMenuBar])
+        // macOS refuses to hide the menu bar while the Dock shows.
+        #expect(DockChoice.bars(alwaysShows: true) == [])
+    }
+
+    @Test func theGridLeavesRoomForADockThatStays() {
+        for clear in [CGRect(x: 0, y: 70, width: 1920, height: 980), CGRect(x: 80, y: 0, width: 1840, height: 1050),
+                      CGRect(x: 0, y: 0, width: 1840, height: 1050)] {
+            let hidden = DesktopArea.grid(display: display, clear: clear, showsDock: false)
+            #expect(hidden.frame == display && hidden.insets == EdgeInsets())
+            let shown = DesktopArea.grid(display: display, clear: clear, showsDock: true)
+            // The background runs behind the Dock, and stops at the menu bar.
+            #expect(shown.frame == CGRect(x: 0, y: 0, width: 1920, height: 1050))
+            let content = CGRect(x: shown.frame.minX + shown.insets.leading, y: shown.frame.minY + shown.insets.bottom,
+                                 width: shown.frame.width - shown.insets.leading - shown.insets.trailing,
+                                 height: shown.frame.height - shown.insets.bottom - shown.insets.top)
+            #expect(content == clear)
+        }
     }
 
     /// Seen with the real Dock: over the strip but short of the edge, an icon's name showed

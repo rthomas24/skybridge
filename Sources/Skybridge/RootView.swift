@@ -104,6 +104,7 @@ struct RootView: View {
                 if !session.awaitingPickerFocus { tools.layoutPriority(1) }
             }
             .padding(.horizontal, 26).padding(.bottom, 40).padding(.top, 26)
+            .padding(session.awaitingPickerFocus ? EdgeInsets() : session.dockInsets)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

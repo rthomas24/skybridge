@@ -115,6 +115,7 @@ struct BackdropPicker: View {
 /// Opened from the button in the header, the app menu, and the menu bar icon.
 struct SettingsPanel: View {
     private let choice = BackdropChoice.shared
+    @Bindable private var dock = DockChoice.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -126,10 +127,29 @@ struct SettingsPanel: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
                 ForEach(DesktopBackdrop.allCases) { card($0) }
             }
+            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Dock").font(.headline)
+                Text(dockNote).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Picker("Dock", selection: $dock.alwaysShows) {
+                Text("Hide automatically").tag(false)
+                Text("Always show").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().controlSize(.large)
+            .onChange(of: dock.alwaysShows) { DesktopSession.shared.fitDock() }
         }
         .foregroundStyle(.white)
         .padding(20).frame(width: 380)
         .preferredColorScheme(.dark)
+    }
+
+    private var dockNote: String {
+        if !dock.alwaysShows { return "Stays out of the way while Skybridge is open. Move the pointer to the edge to see it." }
+        return DockChoice.isHiddenByTheMac
+            ? "Your Mac is set to hide the Dock in every app. Turn that off in System Settings to keep it in view here."
+            : "Stays in view while Skybridge is open, and so does the menu bar."
     }
 
     private func card(_ backdrop: DesktopBackdrop) -> some View {

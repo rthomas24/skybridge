@@ -32,6 +32,33 @@ enum DockCurtainRule {
     }
 }
 
+/// Whether the Dock stays in view while Skybridge is open. Off unless the person asks.
+/// This is Skybridge's own choice: the Mac's Dock setting is only read, never changed.
+@MainActor @Observable
+final class DockChoice {
+    static let shared = DockChoice()
+    static let storageKey = "Skybridge.showsDock"
+    @ObservationIgnored private let defaults: UserDefaults
+    var alwaysShows: Bool {
+        didSet { defaults.set(alwaysShows, forKey: Self.storageKey) }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        alwaysShows = defaults.bool(forKey: Self.storageKey)
+    }
+
+    /// The Mac hides its Dock everywhere, so Skybridge has no Dock to keep in view.
+    static var isHiddenByTheMac: Bool {
+        CFPreferencesCopyAppValue("autohide" as CFString, "com.apple.dock" as CFString) as? Bool ?? false
+    }
+
+    /// macOS hides the menu bar only together with the Dock, so keeping one keeps both.
+    static func bars(alwaysShows: Bool) -> NSApplication.PresentationOptions {
+        alwaysShows ? [] : [.autoHideDock, .autoHideMenuBar]
+    }
+}
+
 @MainActor
 final class DockCurtain {
     private let panel: NSPanel

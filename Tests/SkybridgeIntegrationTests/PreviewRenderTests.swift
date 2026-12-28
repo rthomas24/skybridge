@@ -192,7 +192,7 @@ private struct SampleWindow: View {
         for _ in 0..<100 where model.frames.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
         for backdrop in DesktopBackdrop.allCases {
             BackdropChoice.shared.current = backdrop
-            try write(SettingsPanel().background(Color(white: 0.13)), CGSize(width: 380, height: 390),
+            try write(SettingsPanel().background(Color(white: 0.13)), CGSize(width: 380, height: 540),
                       to: folder + "/settings-\(backdrop.rawValue).png")
             try write(RootView(store: store), CGSize(width: 1440, height: 800), to: folder + "/grid-\(backdrop.rawValue).png")
         }

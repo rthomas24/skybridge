@@ -98,6 +98,8 @@ icons belong to their owners, who have no connection to Skybridge and do not end
   with one click.
 - **Color schemes.** Choose Sunset, Ocean, Aurora or Graphite when you first open
   Skybridge, and change it any time with **Settings** at the top of the grid or ⌘,.
+- **Dock.** It hides automatically while Skybridge is open. **Settings** can keep it in
+  view, together with the menu bar. This changes nothing in System Settings.
 - **One-click updates.** The downloaded app can check for a new version and install it.
 
 ### Needs attention
@@ -150,7 +152,7 @@ rebuild. Use a real signing identity to keep them.
   on a preview to enlarge it. Escape backs out of an enlarged view or an
   arrangement.
 - **Click a preview** to work in that window inside Skybridge. The Dock stays hidden
-  until the pointer reaches it. The app's menus stay in the menu bar, and Command-Tab
+  until the pointer reaches it, unless **Settings** says to always show it. The app's menus stay in the menu bar, and Command-Tab
   to another window of the group switches to it.
   Windows in full screen, minimized or on another Space, and two windows of one app
   with the same title and place, open on the desktop instead.
@@ -232,7 +234,7 @@ What happens to your data:
   window titles, no tab titles and no list of your windows. Your privacy settings
   and any tasks are kept in
   `~/Library/Application Support/Skybridge/workspace.json`. Named workspaces (a
-  name, a window count and an identifier) and your color scheme are kept in
+  name, a window count and an identifier) and your color scheme and Dock choice are kept in
   the app's preferences. Delete the file or the preferences to forget them.
 
 ## Status

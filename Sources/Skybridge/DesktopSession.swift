@@ -104,7 +104,7 @@ final class DesktopSession {
         guard awaitingPickerFocus, presenting, NSApp.isActive, let window,
               let screen = window.screen, !NSApp.isHidden else { return }
         awaitingPickerFocus = false
-        window.setFrame(screen.frame, display: true)
+        window.setFrame(gridFrame(on: screen), display: true)
         window.makeKeyAndOrderFront(nil)
     }
 
@@ -203,12 +203,13 @@ final class DesktopSession {
         }
         // Activation takes macOS a moment. Put the grid on top now instead of after it.
         PerfBench.time("show.order") {
-            if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
+            let frame = gridFrame(on: screen)
+            if window.frame != frame { window.setFrame(frame, display: true) }
             window.orderFrontRegardless()
         }
         PerfBench.time("show.activate") {
             NSApp.activate()
-            NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
+            NSApp.presentationOptions = DockChoice.bars(alwaysShows: DockChoice.shared.alwaysShows)
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(nil)
         }
@@ -224,6 +225,25 @@ final class DesktopSession {
         showsSettings = true
     }
 
+    /// The part of the grid's window that the Dock covers when it stays in view.
+    private(set) var dockInsets = EdgeInsets()
+
+    /// The grid's place on this display. Also notes the room its content leaves for the Dock.
+    private func gridFrame(on screen: NSScreen) -> CGRect {
+        let grid = DesktopArea.grid(display: screen.frame, clear: clearArea(of: screen),
+                                    showsDock: DockChoice.shared.alwaysShows)
+        if grid.insets != dockInsets { dockInsets = grid.insets }
+        return grid.frame
+    }
+
+    /// Applies a change of the Dock setting, or of the Dock itself, to a grid that is open.
+    func fitDock() {
+        guard presenting, stackView == nil, let window, let screen = window.screen else { return }
+        NSApp.presentationOptions = DockChoice.bars(alwaysShows: DockChoice.shared.alwaysShows)
+        window.setFrame(gridFrame(on: screen), display: true)
+        fitGrid()
+    }
+
     @ObservationIgnored private var fitting: Task<Void, Never>?
 
     /// While the menu bar still shows, macOS moves a window that covers the display down below
@@ -235,7 +255,7 @@ final class DesktopSession {
                 guard let self, let window = self.window, let screen = window.screen, self.presenting,
                       self.stackView == nil, !self.arranged, !self.silo.active, !self.awaitingPickerFocus,
                       !NSApp.isHidden else { return nil }
-                return (window.frame, screen.frame)
+                return (window.frame, self.gridFrame(on: screen))
             } set: { self?.window?.setFrame($0, display: true) }
         }
     }
@@ -254,7 +274,10 @@ final class DesktopSession {
         if silo.active {
             if let area = desktopArea, NSScreen.screens.contains(where: { $0.frame == area.display }) { return }
             show()
-        } else if NSApp.isActive && presenting && !arranged { show() }
+        } else if NSApp.isActive && presenting && !arranged {
+            // The Dock setting changes the bars while the settings are open. Leave them open.
+            if showsSettings { fitDock() } else { show() }
+        }
     }
 
     /// Shows one real window alone on a Skybridge backdrop, with `rail` beside it.
@@ -399,6 +422,18 @@ enum DesktopArea {
     static func clear(display: CGRect, reported: CGRect, measured: (display: CGRect, visible: CGRect)?) -> CGRect {
         guard let measured, measured.display == display else { return reported }
         return measured.visible.intersection(reported)
+    }
+}
+
+extension DesktopArea {
+    /// The grid's window, and the room its content leaves at the edges. With the Dock hidden
+    /// it is the whole display. Otherwise it stops at the menu bar and runs on behind the
+    /// Dock, so the background shows there and nothing else does.
+    static func grid(display: CGRect, clear: CGRect, showsDock: Bool) -> (frame: CGRect, insets: EdgeInsets) {
+        guard showsDock else { return (display, EdgeInsets()) }
+        let frame = CGRect(x: display.minX, y: display.minY, width: display.width, height: clear.maxY - display.minY)
+        return (frame, EdgeInsets(top: 0, leading: clear.minX - frame.minX, bottom: clear.minY - frame.minY,
+                                  trailing: frame.maxX - clear.maxX))
     }
 }
 
