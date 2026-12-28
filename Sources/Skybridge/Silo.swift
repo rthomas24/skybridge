@@ -355,6 +355,13 @@ final class LiveSiloSystem: SiloSystem {
         try resolve(source, avoiding: avoiding, attempts: 4)
     }
 
+    /// Accessibility can add the app's name to a title that the window list gives without it,
+    /// as Chrome does: "News - Google Chrome".
+    nonisolated static func same(_ accessible: String?, _ listed: String) -> Bool {
+        guard let accessible else { return false }
+        return accessible == listed || (!listed.isEmpty && accessible.hasPrefix(listed + " - "))
+    }
+
     /// `attempts` above one waits for a window list that trails a window that just moved.
     func resolve(_ source: Source, avoiding: [any SiloHandle], attempts: Int) throws -> any SiloHandle {
         guard let binding = source.binding?.window, let app = NSRunningApplication(processIdentifier: binding.processID),
@@ -382,7 +389,7 @@ final class LiveSiloSystem: SiloSystem {
                 return !taken.contains { CFEqual($0, element) }
             }
             if matches.count > 1, let title = info[kCGWindowName as String] as? String {
-                matches = matches.filter { AX.copy($0, kAXTitleAttribute) as? String == title }
+                matches = matches.filter { Self.same(AX.copy($0, kAXTitleAttribute) as? String, title) }
             }
         }
         guard matches.count == 1, let element = matches.first else {

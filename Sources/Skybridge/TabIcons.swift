@@ -16,16 +16,21 @@ enum TabIconCrop {
     /// The icon with its border, in pixels of a picture of the window. `tab` is measured
     /// from the window's upper left corner. Nil for a tab this layout does not describe.
     static func rect(tab: CGRect, window: CGSize, image: CGSize) -> CGRect? {
-        guard window.width > 0, window.height > 0, image.width > 0,
+        guard fits(image: image, window: window),
               tab.width >= minimumWidth, (28...60).contains(tab.height),
               tab.minX >= 0, tab.minY >= 0, tab.maxX <= window.width + 1, tab.maxY <= window.height else { return nil }
         let scale = image.width / window.width
-        // A picture of another shape is not of this window as it is now.
-        guard abs(image.height - window.height * scale) <= max(3, scale * 3) else { return nil }
         let all = side + border * 2
         let top = tab.minY + ((tab.height - 1 - side) / 2).rounded() - border
         return CGRect(x: ((tab.minX + inset - border) * scale).rounded(), y: (max(0, top) * scale).rounded(),
                       width: (all * scale).rounded(), height: (all * scale).rounded())
+    }
+
+    /// False for a picture of another shape, which is not of this window as it is now.
+    static func fits(image: CGSize, window: CGSize) -> Bool {
+        guard window.width > 0, window.height > 0, image.width > 0 else { return false }
+        let scale = image.width / window.width
+        return abs(image.height - window.height * scale) <= max(3, scale * 3)
     }
 
     /// Tabs down the side of the window have their icons elsewhere.
@@ -145,16 +150,25 @@ final class TabIcons {
             // The tabs may have moved while the picture was taken. Then it is of no use.
             let after = await reread()
             guard started == epoch else { return }
-            guard Self.row(after, strip) == row else { visits[binding] = nil; continue }
-            for tab in row {
-                guard let place = tab.place,
-                      let rect = TabIconCrop.rect(tab: place, window: strip.frame.size,
-                                                  image: CGSize(width: image.width, height: image.height)),
-                      let cut = TabIconCrop.cut(image, rect) else {
-                    slots[tab.id] = nil
-                    continue
+            guard Self.layout(Self.row(after, strip)) == Self.layout(row) else { visits[binding] = nil; continue }
+            let size = CGSize(width: image.width, height: image.height)
+            // A picture from before the window was resized says nothing about its tabs now.
+            guard TabIconCrop.fits(image: size, window: strip.frame.size) else {
+                visits[binding]?.again = true
+                continue
+            }
+            let rects = row.map { tab in
+                tab.place.flatMap { TabIconCrop.rect(tab: $0, window: strip.frame.size, image: size) }
+            }
+            // Reading a captured picture is slow enough to be felt, so not on the main thread.
+            let cuts = await Task.detached(priority: .utility) {
+                rects.map { $0.flatMap { TabIconCrop.cut(image, $0) } }
+            }.value
+            guard started == epoch else { return }
+            for (tab, cut) in zip(row, cuts) {
+                slots[tab.id] = cut.map {
+                    Slot(title: tab.title, icon: NSImage(cgImage: $0, size: NSSize(width: 16, height: 16)))
                 }
-                slots[tab.id] = Slot(title: tab.title, icon: NSImage(cgImage: cut, size: NSSize(width: 16, height: 16)))
             }
         }
     }
@@ -184,6 +198,9 @@ final class TabIcons {
     private static func row(_ tabs: [BrowserTab], _ strip: BrowserStrip) -> [BrowserTab] {
         tabs.filter { $0.processID == strip.processID && $0.window == strip.window }
     }
+
+    /// What must hold still while a picture is taken. Which tab is selected may change.
+    private static func layout(_ row: [BrowserTab]) -> [String] { row.map { "\($0.title) \($0.place ?? .null)" } }
 
     private static func content(_ row: [BrowserTab]) -> [String] { row.map(\.title) }
 }

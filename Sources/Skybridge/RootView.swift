@@ -451,6 +451,8 @@ struct RootView: View {
                 isFront: { NSWorkspace.shared.frontmostApplication?.processIdentifier == tab.processID },
                 again: { NSRunningApplication(processIdentifier: tab.processID).map(Foreground.bring) })
             BrowserTabs.shared.refresh(apps: apps)
+            // The window list trails the switch by a moment, and the Stack is marked from it.
+            if arrived, !inside { try? await Task.sleep(for: .milliseconds(150)) }
             guard opening == request else { return }
             opening = nil
             guard !NSApp.isHidden else { return }

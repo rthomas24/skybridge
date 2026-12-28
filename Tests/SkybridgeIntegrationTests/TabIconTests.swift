@@ -97,6 +97,26 @@ import Testing
         #expect(icons.icon(for: tab(0, "Red")) == nil && icons.icon(for: tab(1, "Blue")) == nil)
     }
 
+    @Test func anOutOfDatePictureKeepsTheIconsAndIsTakenAgain() async {
+        var time = 0.0, taken = 0
+        let icons = TabIcons(now: { time })
+        await look(icons, [tab(0, "Red")], picture([red]))
+        let old = CGContext(data: nil, width: 900, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()
+        for _ in 0..<3 {
+            time += TabIcons.settle
+            await look(icons, [tab(0, "Red")], taken: { taken += 1 }, old)
+            #expect(icons.icon(for: tab(0, "Red")) != nil)
+        }
+        #expect(taken == 3)
+    }
+
+    @Test func aTitleWithTheAppsNameAddedStillMatches() {
+        #expect(LiveSiloSystem.same("News - Google Chrome", "News") && LiveSiloSystem.same("News", "News"))
+        #expect(!LiveSiloSystem.same("Newsroom - Google Chrome", "News") && !LiveSiloSystem.same("Mail", ""))
+        #expect(!LiveSiloSystem.same(nil, "News"))
+    }
+
     @Test func aWindowThatMayNotBeShownGivesNoIcons() async {
         let icons = TabIcons(now: { 0 })
         var taken = 0
