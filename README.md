@@ -114,11 +114,13 @@ rebuild. Use a real signing identity to keep them.
   on a preview to enlarge it. Escape backs out of an enlarged view or an
   arrangement.
 - **Click a preview** to work in that window inside Skybridge. The Dock stays hidden
-  until the pointer reaches its edge of the screen. The app's menus stay in the menu bar, and Command-Tab to another window of the group switches to it.
+  until the pointer reaches it. The app's menus stay in the menu bar, and Command-Tab to another window of the group switches to it.
   Windows in full screen, minimized or on another Space, and two windows of one app
   with the same title and place, open on the desktop instead.
 - **Stack** opens the first window and keeps the rest in the floating window.
   Click a preview there to switch, or go back to the grid.
+  It hides while you are in Skybridge and comes back when you go to another app,
+  until you choose **Turn off Stack** or leave Skybridge.
 - **Tabs** appear as a row of buttons above the toolbar and as a list in Stack
   while Chrome is running. This needs Accessibility access. Tabs are listed by
   title only, with no picture of background tabs. Safari and Firefox are not

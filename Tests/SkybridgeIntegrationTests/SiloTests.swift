@@ -245,6 +245,39 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         #expect(a.rect.origin == stage.origin)
     }
 
+    @Test func theStackOpensClearOfTheMenuBarAndDock() {
+        for area in [CGRect(x: 0, y: 70, width: 1920, height: 980), CGRect(x: -1440, y: 34, width: 1440, height: 840)] {
+            for count in [1, 3, 15] {
+                let frame = SourceStack.initialFrame(count: count, in: area)
+                #expect(area.insetBy(dx: 12, dy: SourceStack.margin).contains(frame))
+            }
+        }
+    }
+
+    @Test func theStackComesBackOnlyOutsideSkybridge() {
+        func applies(on: Bool = true, grid: Bool = true, busy: Bool = false, us: Bool = false, app: Bool = true) -> Bool {
+            StackReturn.applies(on: on, onGrid: grid, busy: busy, skybridgeInFront: us, ordinaryAppInFront: app)
+        }
+        #expect(applies())
+        #expect(!applies(on: false) && !applies(grid: false) && !applies(busy: true) && !applies(us: true))
+        // A password or permission prompt is not another app the person went to.
+        #expect(!applies(app: false))
+    }
+
+    @Test func theWayBackIsOnlyOfferedOutsideSkybridge() throws {
+        let screen = try #require(NSScreen.main)
+        let desktop = FakeDesktop()
+        let session = DesktopSession()
+        session.silo.begin(stage: stage, surface: desktop, members: { [] })
+        session.offerReturn(on: screen)
+        #expect(!session.offeringReturn)
+        session.silo.end()
+        session.offerReturn(on: screen)
+        #expect(session.offeringReturn)
+        session.show()
+        #expect(!session.offeringReturn)
+    }
+
     @Test func theStageAndTheSwitcherDoNotOverlap() {
         for visible in [CGRect(x: 0, y: 70, width: 1920, height: 980), CGRect(x: -1440, y: 34, width: 1440, height: 840)] {
             let rail = SiloLayout.rail(in: visible), stage = SiloLayout.stage(in: visible, primaryHeight: 1080)

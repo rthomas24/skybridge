@@ -13,6 +13,9 @@ final class DesktopSession {
     var arranged = false
     var expanded: String?
     var stackView: SourceStack?
+    /// The person turned the Stack on and has not turned it off. It is hidden while they are
+    /// inside Skybridge and comes back when they go to another app.
+    var stackOn = false
     var presenting: Bool { original != nil }
     /// True from lock, sleep or a user switch until the person is back. Previews that
     /// start by default must not start while nobody is looking.
@@ -151,6 +154,12 @@ final class DesktopSession {
     /// hides both. They are back while a window is on the stage, but macOS reports it late.
     @ObservationIgnored private var desktopArea: (display: CGRect, visible: CGRect)?
 
+    private func clearArea(of screen: NSScreen) -> CGRect {
+        // The Dock grows and shrinks as apps open and close, so respect the tighter answer.
+        guard let area = desktopArea, area.display == screen.frame else { return screen.visibleFrame }
+        return area.visible.intersection(screen.visibleFrame)
+    }
+
     /// The Dock and menu bar coming back also count as a screen change. Only a different
     /// display means the stage no longer fits.
     func screensChanged() {
@@ -164,7 +173,7 @@ final class DesktopSession {
     func work<Rail: View>(on source: Source, members: @escaping () -> [Source],
                           @ViewBuilder rail: @escaping () -> Rail) throws {
         guard let screen = window?.screen ?? NSScreen.main else { throw TileFailure("No display found.") }
-        try silo.enter(source, on: screen, visible: desktopArea.flatMap { $0.display == screen.frame ? $0.visible : nil } ?? screen.visibleFrame,
+        try silo.enter(source, on: screen, visible: clearArea(of: screen),
                        surface: SiloPanels(silo: silo, rail: rail), members: members)
         // Only now, with the backdrop up, so the desktop never shows in between.
         leave()
@@ -182,9 +191,15 @@ final class DesktopSession {
     }
 
     @ObservationIgnored private var returnPanel: NSPanel?
+    /// True while the "Back to Skybridge" button floats over the desktop.
+    var offeringReturn: Bool { returnPanel != nil }
+
+    /// Only for someone who has left Skybridge. A slow open can finish after the person is
+    /// back on the grid or in another window on the stage, and must not pull them out.
     func offerReturn(on screen: NSScreen?, stack: SourceStack? = nil) {
-        guard let screen, !arranged else { return }
-        let bounds = screen.visibleFrame
+        guard let screen, !arranged, !presenting, !silo.active else { return }
+        // macOS reports the menu bar and Dock as hidden for a moment after the grid.
+        let bounds = clearArea(of: screen)
         if let stack, let window {
             // Keep the size and place the person gave the Stack, for the whole session.
             if stackView != nil { stackFrame = window.frame }
@@ -194,9 +209,8 @@ final class DesktopSession {
             window.isMovableByWindowBackground = true
             window.styleMask.insert(.resizable)
             window.minSize = SourceStack.minimumSize
-            let size = SourceStack.initialSize(count: stack.members.count, available: bounds.size)
             let frame = stackFrame.flatMap { $0.intersects(bounds) ? $0 : nil }
-                ?? CGRect(origin: CGPoint(x: bounds.maxX - size.width - 12, y: bounds.maxY - size.height - 14), size: size)
+                ?? SourceStack.initialFrame(count: stack.members.count, in: bounds)
             window.setFrame(frame, display: true)
             stackFrame = frame
             window.orderFrontRegardless()
@@ -271,6 +285,7 @@ final class DesktopSession {
         }
         guard restore() else { return }
         silo.end()
+        stackOn = false
         returnPanel?.close()
         returnPanel = nil
         stackView = nil

@@ -5,11 +5,9 @@ import SwiftUI
 ///
 /// macOS hides the Dock for an app only while that app is in front, so it comes back as
 /// soon as a window on the stage takes focus. Rather than change the person's Dock setting,
-/// a strip of the backdrop lies over it and steps aside when the pointer reaches the edge
-/// of the screen. Nothing is left to undo after a quit or a crash.
+/// a strip of the backdrop lies over it and steps aside when the pointer reaches it,
+/// at the edge of the screen. Nothing is left to undo after a quit or a crash.
 enum DockCurtainRule {
-    /// How close to the screen edge counts as asking for the Dock.
-    static let edge: CGFloat = 3
     /// Room above the Dock, so aiming at an icon does not close it.
     static let slack: CGFloat = 24
 
@@ -26,11 +24,11 @@ enum DockCurtainRule {
         return nil
     }
 
-    static func shows(_ showing: Bool, pointer: CGPoint, area: CGRect, display: CGRect) -> Bool {
-        if showing { return area.insetBy(dx: -slack, dy: -slack).contains(pointer) }
-        guard area.insetBy(dx: -1, dy: -1).contains(pointer) else { return false }
-        if area.width > area.height { return pointer.y <= display.minY + edge }
-        return area.minX == display.minX ? pointer.x <= display.minX + edge : pointer.x >= display.maxX - edge
+    /// The Dock follows the pointer even while covered, and draws an icon's name above the
+    /// strip. Nothing else lives there, so reaching any part of it brings the Dock out.
+    static func shows(_ showing: Bool, pointer: CGPoint, area: CGRect) -> Bool {
+        // The pointer can rest exactly on the last edge of the display.
+        area.insetBy(dx: showing ? -slack : -1, dy: showing ? -slack : -1).contains(pointer)
     }
 }
 
@@ -38,14 +36,12 @@ enum DockCurtainRule {
 final class DockCurtain {
     private let panel: NSPanel
     private let area: CGRect
-    private let display: CGRect
     private var showing = false
     private var timer: Timer?
 
     init?(display: CGRect, visible: CGRect) {
         guard let area = DockCurtainRule.area(display: display, visible: visible) else { return nil }
         self.area = area
-        self.display = display
         panel = NSPanel(contentRect: area, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         // Just above the Dock, below menus and system alerts.
         panel.level = NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 1)
@@ -73,7 +69,7 @@ final class DockCurtain {
     }
 
     private func look() {
-        let next = DockCurtainRule.shows(showing, pointer: NSEvent.mouseLocation, area: area, display: display)
+        let next = DockCurtainRule.shows(showing, pointer: NSEvent.mouseLocation, area: area)
         guard next != showing else { return }
         showing = next
         // Clicks go to the Dock as soon as it is asked for.
