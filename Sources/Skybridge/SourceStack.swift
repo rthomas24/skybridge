@@ -142,10 +142,8 @@ struct SourceStack: View {
             .overlay(edge.strokeBorder(selected ? DesktopBackdrop.currentAccent : .white.opacity(0.14), lineWidth: selected ? 2 : 1))
             .overlay(alignment: .topTrailing) {
                 if let signal = Attention.shared.signal(for: source) {
-                    edge.strokeBorder(AttentionBar.tint, lineWidth: 3)
-                    Image(systemName: signal.isGuess ? "questionmark.circle.fill" : "bell.badge.fill")
-                        .font(.caption).foregroundStyle(.black).padding(4)
-                        .background(AttentionBar.tint, in: Circle()).padding(5)
+                    AttentionRing(signal: signal, cornerRadius: 13)
+                    AttentionDot(signal: signal).padding(6)
                 }
             }
             .contentShape(Rectangle())
