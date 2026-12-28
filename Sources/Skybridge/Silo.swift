@@ -156,7 +156,7 @@ final class Silo {
     /// matched with certainty.
     func enter(_ source: Source, on screen: NSScreen, visible: CGRect, surface: any SiloSurface,
                members: @escaping () -> [Source]) throws {
-        let handle = try PerfBench.time("silo.resolve") { try handle(for: source) }
+        let handle = try PerfBench.time("silo.resolve") { try self.handle(for: source) }
         let primary = NSScreen.screens.first?.frame.height ?? screen.frame.height
         begin(stage: SiloLayout.stage(in: visible, primaryHeight: primary),
               surface: surface, members: members)
@@ -182,7 +182,7 @@ final class Silo {
     func select(_ source: Source) {
         guard active else { return }
         do {
-            present(source, try PerfBench.time("silo.resolve") { try handle(for: source) })
+            present(source, try PerfBench.time("silo.resolve") { try self.handle(for: source) })
             // Start looking again now rather than at the end of a slow pause.
             if watcher != nil { watch() }
         } catch {
