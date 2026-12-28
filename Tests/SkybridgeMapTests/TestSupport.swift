@@ -97,9 +97,13 @@ final class FakeCaptureBackend: CaptureBackend {
     ) async throws -> CGImage {
         stillRequests.append(target)
         stillModes.append(mode)
+        await holdStill?()
         beforeReply?()
         return testImage()
     }
+
+    /// Keeps a still from returning until the test lets it.
+    var holdStill: (() async -> Void)?
 
     /// Delivers an event as a live stream would, even after a stop, to model late frames.
     var lateHandlers: [SourceID: @MainActor (CaptureEvent) -> Void] = [:]

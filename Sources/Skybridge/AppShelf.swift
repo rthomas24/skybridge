@@ -34,7 +34,7 @@ struct WindowGroupSelection {
 }
 
 /// The Quartz window list provides bounds without needing access to screen pixels.
-struct OutlineMap {
+struct OutlineMap: Equatable {
     var desktop: CGRect
     var frames: [WindowBinding: CGRect] = [:]
 

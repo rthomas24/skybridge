@@ -142,6 +142,8 @@ final class DesktopSession {
         NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
         window.setFrame(screen.frame, display: true)
         window.makeKeyAndOrderFront(nil)
+        // Activation takes macOS a moment. Put the grid on top now instead of after it.
+        window.orderFrontRegardless()
         window.makeFirstResponder(nil)
         // The grid covers the display again, so windows go back out of sight.
         if let problem = silo.end() { issue = problem }

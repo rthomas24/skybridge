@@ -23,6 +23,7 @@ struct RootView: View {
     @State private var skippedSetup = false
     /// True for the first moments after launch, before the window list has been read.
     @State private var starting = true
+    @State private var watch = WindowWatch()
     private var needsSetup: Bool {
         !access.screenRecording && !skippedSetup && shared.isEmpty
     }
@@ -135,7 +136,10 @@ struct RootView: View {
         .onChange(of: showPermissions) { access = DesktopAccess.check() }
         .task(id: live.map(\.binding)) {
             while !Task.isCancelled {
-                if !live.isEmpty { outlines = PerfBench.time("outlines") { OutlineMap.read(live) } }
+                if !live.isEmpty {
+                    let next = PerfBench.time("outlines") { OutlineMap.read(live) }
+                    if next != outlines { outlines = next }
+                }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -156,6 +160,7 @@ struct RootView: View {
         .task {
             map.capture.settings = ThumbnailSettings(maxPixelSize: CGSize(width: 1280, height: 800), framesPerSecond: 4)
             var tick = 0
+            var windowsChanged = false
             while !Task.isCancelled {
                 // Notice a new grant quickly; list windows at the slower rate.
                 DesktopAccessGuide.shared.refresh()
@@ -169,8 +174,8 @@ struct RootView: View {
                     access = current
                 }
                 defer { tick += 1 }
-                guard tick % 2 == 0 || session.stackView != nil || session.silo.active || (current.screenRecording && shared.isEmpty && !auto.paused) else {
-                    try? await Task.sleep(for: .seconds(2))
+                guard tick % 2 == 0 || windowsChanged || session.stackView != nil || session.silo.active || (current.screenRecording && shared.isEmpty && !auto.paused) else {
+                    windowsChanged = await idle()
                     continue
                 }
                 apps = NSWorkspace.shared.runningApplications.filter {
@@ -183,9 +188,22 @@ struct RootView: View {
                 else { PerfBench.time("tabs") { BrowserTabs.shared.refresh(apps: apps) } }
                 await autoPreview()
                 if tick >= 2 || !live.isEmpty { starting = false }
-                try? await Task.sleep(for: .seconds(2))
+                windowsChanged = await idle()
             }
         }
+    }
+
+    /// The wait between passes: two seconds, cut short the moment a window opens, closes or
+    /// leaves the screen, so the grid follows the desktop without a visible delay.
+    private func idle() async -> Bool {
+        for _ in 0..<8 {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return false }
+            guard session.presenting || session.stackView != nil || session.silo.active,
+                  !NSApp.isHidden, !session.screenAway, !picking else { continue }
+            if await watch.changed() { return true }
+        }
+        return false
     }
 
     /// Previews are on by default: every eligible window joins without a click once
@@ -277,8 +295,8 @@ struct RootView: View {
         session.leave()
         if !NSApp.isActive { NSApp.activate() }
         Task {
-            for _ in 0..<8 where !NSApp.isActive {
-                try? await Task.sleep(for: .milliseconds(30))
+            for _ in 0..<24 where !NSApp.isActive {
+                try? await Task.sleep(for: .milliseconds(10))
             }
             guard opening == request else { return }
             let feedback = await map.activate(source.callsign, control: "desktop.open")

@@ -240,6 +240,8 @@ final class Attention {
     private var engine = AttentionEngine()
     private(set) var signals: [AttentionSignal] = []
     @ObservationIgnored private var pictures: [String: [UInt8]] = [:]
+    /// When the frame behind each entry of `pictures` was captured.
+    @ObservationIgnored private var sampled: [String: Date] = [:]
     @ObservationIgnored private var owners: [String: Int32] = [:]
     @ObservationIgnored private var windowOrder: [AttentionReader.Window] = []
     @ObservationIgnored private let reader = AttentionReader()
@@ -316,9 +318,15 @@ final class Attention {
             if map.freshness(for: source, now: now).isPaused {
                 engine.notWatching(key)
                 pictures[key] = nil
-            } else if let frame = map.thumbnail(for: source), let picture = Self.sample(frame.image) {
-                let moved = pictures[key].map { Self.differs($0, picture) } ?? false
-                pictures[key] = picture
+            } else if let frame = map.thumbnail(for: source) {
+                // The same frame as last time cannot have moved. Only a new one is sampled.
+                var moved = false
+                if sampled[key] != frame.capturedAt || pictures[key] == nil {
+                    guard let picture = Self.sample(frame.image) else { continue }
+                    moved = pictures[key].map { Self.differs($0, picture) } ?? false
+                    pictures[key] = picture
+                    sampled[key] = frame.capturedAt
+                }
                 engine.observe(changed: moved, key: key, app: source.appName, isFront: isFront, now: now)
             }
         }
@@ -333,6 +341,7 @@ final class Attention {
         for app in apps { keys.insert(Self.key(app: app.processIdentifier)) }
         engine.keep(only: keys)
         pictures = pictures.filter { keys.contains($0.key) }
+        sampled = sampled.filter { keys.contains($0.key) }
         publish()
         read(apps)
     }
