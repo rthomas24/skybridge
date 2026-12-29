@@ -1,15 +1,21 @@
 <p align="center">
-  <img src="Docs/media/icon.png" width="112" alt="Skybridge icon">
+  <img src="Docs/media/icon.png" width="112" alt="Skybridge for Mac app icon">
 </p>
 
 <h1 align="center">Skybridge</h1>
 
-<p align="center"><strong>A harness for Skydive on your Mac.</strong><br>
-See every open window, live, on one screen. Click one to work in it.</p>
+<p align="center"><strong>See every open window on your Mac, live, on one screen.</strong><br>
+Click one to work in it. A harness for Skydive, the ChatGPT computer-use mode.</p>
 
-![A crowded desktop turns into a grid of live windows, and one click opens a real one](Docs/media/see-everything.webp)
+<p align="center"><a href="https://github.com/rthomas24/skybridge/releases/latest"><strong>Download for Mac</strong></a> · <a href="Docs/GUIDE.md">Guide</a> · <a href="https://github.com/rthomas24/skybridge/issues">Report a problem</a></p>
 
-## Start in three steps
+![Skybridge turns a crowded Mac desktop into a grid of live window previews, and one click opens the real window](Docs/media/see-everything.webp)
+
+Skybridge is a macOS menu bar app for finding, switching and arranging windows. It shows
+live previews of all your open windows in a grid, with split screen, saved workspaces and
+a live side panel called Stack.
+
+## Install Skybridge in three steps
 
 1. **[Download Skybridge](https://github.com/rthomas24/skybridge/releases/latest)**, open the
    `.dmg` file, and drag Skybridge into Applications. [Install steps](Docs/INSTALL.md).
@@ -18,43 +24,43 @@ See every open window, live, on one screen. Click one to work in it.</p>
 3. **Click the Skybridge icon in the menu bar.** Click it again to go back to
    your Mac. Skybridge has no Dock icon; right-click the menu bar icon to quit.
 
-You need macOS 14 or later.
+You need macOS 14 or later. So far it has been tested on Apple silicon with macOS 26.
 
 ## What you can do
 
-### Create a workspace
+### Save windows as a workspace
 
 Pick the windows that belong together and give them a name. Switch between groups with one
 click.
 
-![Three windows are picked and saved as a workspace, which then opens with one click](Docs/media/workspaces.webp)
+![Three Mac windows are picked and saved as a Skybridge workspace, which then opens with one click](Docs/media/workspaces.webp)
 
 ### Drag windows into the order you want
 
 Hold a window's card and drag it. The others move out of the way.
 
-![A card is dragged across the grid while the others make room](Docs/media/drag.webp)
+![A live window preview is dragged across the Skybridge grid while the others make room](Docs/media/drag.webp)
 
-### Keep everything in sight with Stack
+### Keep live window previews beside your work with Stack
 
 Work on your normal desktop with a live card for each window at the side. Click a card to
 switch.
 
-![Stack at the side of the desktop: one click on a card brings its window forward](Docs/media/stack.webp)
+![Stack, a panel of live window previews at the side of the Mac desktop: one click on a card brings its window forward](Docs/media/stack.webp)
 
-### Go straight to a Chrome tab
+### Find an open Chrome tab
 
 Every open Chrome tab is listed by name. One click opens the right one.
 
-![One click on a tab in the list opens it in Chrome](Docs/media/tabs.webp)
+![Open Chrome tabs listed by name in Skybridge, where one click opens the right tab](Docs/media/tabs.webp)
 
-### Work side by side
+### Work in split screen with up to four windows
 
 With a window open in Skybridge, drag another one, or a Chrome tab, from the left bar onto
 it. Up to four fit side by side. Drag one by its title bar to change places, and save them
 as a workspace if you like.
 
-![Windows are dragged in until four share the screen, then one is moved by its title bar](Docs/media/split.webp)
+![Windows are dragged into a Mac split screen until four share it, then one is moved by its title bar](Docs/media/split.webp)
 
 **Also in Skybridge:** alerts when an app needs you, four color schemes, and an option to
 open by itself when you start talking to Skydive. The [guide](Docs/GUIDE.md) covers
