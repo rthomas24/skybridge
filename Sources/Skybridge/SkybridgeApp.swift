@@ -77,6 +77,7 @@ enum Composition {
         }
         store.privacy = desktopPolicy(store.privacy)
         MapFeature.install(into: store, discovery: OpenWindowDiscovery())
+        if let map = MapFeature.model(for: store) { WatchTiles.shared.attach(to: store, map: map) }
         LensesFeature.install(into: store)
         NavigationFeature.install(into: store)
         AppDelegate.store = store

@@ -23,10 +23,14 @@ public struct ThumbnailFrame: @unchecked Sendable {
     public let sourceID: SourceID
     public let image: CGImage
     public let capturedAt: Date
-    public init(sourceID: SourceID, image: CGImage, capturedAt: Date) {
+    /// The size of the window itself, in points, when it was looked up for this frame. A
+    /// stream keeps the shape it started with, so the picture alone cannot tell of a resize.
+    public let windowSize: CGSize?
+    public init(sourceID: SourceID, image: CGImage, capturedAt: Date, windowSize: CGSize? = nil) {
         self.sourceID = sourceID
         self.image = image
         self.capturedAt = capturedAt
+        self.windowSize = windowSize
     }
 }
 

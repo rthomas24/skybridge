@@ -5,6 +5,7 @@ import SwiftUI
 
 struct RootView: View {
     let store: WorkspaceStore
+    var tiles = WatchTiles.shared
     @State private var session = DesktopSession.shared
     /// Shared with the Stack, where the person can drag windows into another order.
     private var order: [String] {
@@ -88,6 +89,9 @@ struct RootView: View {
                         Button("Dismiss") { session.issue = nil; map.notice = nil }
                     }.padding(8).background(.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
                 }
+                if !needsSetup, !store.sourcesHidden, !map.capture.isStopped {
+                    WatchRow(tiles: tiles, store: store, open: openWindow) { watchPart($0, replacing: $1) }
+                }
                 if needsSetup {
                     WelcomeAccess(skip: { skippedSetup = true })
                 } else if let reopening, live.isEmpty, !shelf {
@@ -115,6 +119,9 @@ struct RootView: View {
             }
             .padding(.horizontal, 26).padding(.bottom, 40).padding(.top, 26)
             .padding(session.awaitingPickerFocus ? EdgeInsets() : session.dockInsets)
+            if let draft = tiles.draft {
+                WatchAreaPicker(draft: draft, window: label(draft.source), cancel: tiles.cancel, watch: tiles.commit)
+            }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -690,11 +697,18 @@ struct RootView: View {
 
     private func escape() {
         if session.stackView != nil { stacked = false; session.show() }
+        else if tiles.draft != nil { tiles.cancel() }
         else if showPermissions || session.showsSettings { showPermissions = false; session.showsSettings = false }
         else if picking { map.cancelPicking() }
         else if session.expanded != nil { session.expanded = nil }
         else if session.arranged { session.restore() }
         else { session.exit() }
+    }
+
+    /// Opens the picture of a window on which the person draws a box around a part of it.
+    private func watchPart(_ source: Source, replacing tile: UUID? = nil) {
+        session.issue = nil
+        Task { if let problem = await tiles.choose(on: source, replacing: tile) { session.issue = problem } }
     }
 
     private var topBar: some View {
@@ -909,6 +923,13 @@ struct RootView: View {
                 Button { clicks.click { openWindow(source) } } label: {
                     Label("Open", systemImage: "arrow.up.forward.app").fixedSize()
                 }.help("Work in the real window, inside Skybridge")
+                Button { clicks.click { watchPart(source) } } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label("Watch part", systemImage: "viewfinder").fixedSize()
+                        Image(systemName: "viewfinder")
+                    }
+                }.help("Watch part of this window")
+                .accessibilityLabel("Watch part of this window: " + source.appName)
                 Button {
                     clicks.click { auto.dismiss(source.id); map.revokePixels(for: source.id); session.expanded = nil }
                 } label: {

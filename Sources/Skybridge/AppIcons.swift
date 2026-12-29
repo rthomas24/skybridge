@@ -6,7 +6,7 @@ import SwiftUI
 /// kept, because the names beside it are redrawn far more often than an icon ever changes.
 @MainActor
 final class AppIcons {
-    static let shared = AppIcons()
+    static var shared = AppIcons()
     /// The name is part of the key: macOS gives a process number to another app later.
     private struct Key: Hashable { let processID: Int32, name: String }
     private var kept: [Key: NSImage] = [:]

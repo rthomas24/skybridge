@@ -48,6 +48,8 @@ public final class MapModel {
     public private(set) var ignoredWindowIDs: Set<UInt32> = []
     public private(set) var ignoredExcludedApps: Set<String> = []
     private var dismissedSuggestionNames: Set<String> = []
+    /// Called with every frame that was let into the cache.
+    @ObservationIgnored public var accepted: (ThumbnailFrame) -> Void = { _ in }
     @ObservationIgnored private var consumers: [SourceID: Task<Void, Never>] = [:]
 
     public init(
@@ -378,6 +380,15 @@ public final class MapModel {
         syncCapture()
     }
 
+    /// Starts a running stream again, for new settings or a window with a new shape. The
+    /// picture on show stays until the next one arrives.
+    public func restartStream(of sourceID: SourceID) {
+        guard let consumer = consumers.removeValue(forKey: sourceID) else { return }
+        consumer.cancel()
+        capture.stopCapture(of: sourceID)
+        syncCapture()
+    }
+
     private func mayHoldPicture(of sourceID: SourceID) -> Bool {
         guard let store, let source = store.source(sourceID) else { return false }
         return capture.refusal(for: source) == nil
@@ -387,7 +398,7 @@ public final class MapModel {
     /// already be in flight when consent is withdrawn or capture is stopped.
     func accept(_ frame: ThumbnailFrame) {
         guard !capture.isStopped, mayHoldPicture(of: frame.sourceID) else { return }
-        frames.store(frame)
+        if frames.store(frame) { accepted(frame) }
     }
 
     // MARK: What a tile may draw

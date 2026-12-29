@@ -13,7 +13,7 @@ public struct PixelSize: Hashable, Sendable {
 }
 
 /// Turning a `UnitRect` (0…1, origin top-left) into pixels, and cutting the crop out.
-enum RegionCropping {
+public enum RegionCropping {
     /// The pixel rectangle a region covers, origin top-left, grown outward to whole pixels
     /// and clamped to the image. Nil for an invalid or non-finite region or an empty image.
     static func pixelRect(for region: UnitRect, in size: PixelSize) -> CGRect? {
@@ -40,7 +40,7 @@ enum RegionCropping {
     /// `CGImage.cropping(to:)` alone is not enough: its result keeps the whole parent
     /// image alive. Drawing into a fresh context means the returned image owns only the
     /// crop, so the full frame can be released.
-    static func crop(_ image: CGImage, to region: UnitRect) -> CGImage? {
+    public static func crop(_ image: CGImage, to region: UnitRect) -> CGImage? {
         let size = PixelSize(width: image.width, height: image.height)
         guard let rect = pixelRect(for: region, in: size) else { return nil }
         return autoreleasepool { () -> CGImage? in
@@ -62,13 +62,13 @@ enum RegionCropping {
 }
 
 /// The drag that selects a region over a still.
-enum RegionSelectionMath {
+public enum RegionSelectionMath {
     /// Drags shorter than this on either axis are treated as a stray click.
     static let minimumDragPoints: CGFloat = 6
 
     /// The unit rectangle between two points of a drag over a picture drawn at `size`,
     /// clamped to the picture. Nil when the picture has no size or the drag is too small.
-    static func unitRect(from start: CGPoint, to end: CGPoint, in size: CGSize) -> UnitRect? {
+    public static func unitRect(from start: CGPoint, to end: CGPoint, in size: CGSize) -> UnitRect? {
         guard size.width > 0, size.height > 0,
               [start.x, start.y, end.x, end.y].allSatisfy(\.isFinite) else { return nil }
         func clamp(_ value: CGFloat, _ limit: CGFloat) -> CGFloat { min(max(value, 0), limit) }

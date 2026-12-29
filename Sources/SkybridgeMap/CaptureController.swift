@@ -27,6 +27,10 @@ public struct ThumbnailSettings: Hashable, Sendable {
         self.maxPixelSize = maxPixelSize
         self.framesPerSecond = min(5, max(1, framesPerSecond))
     }
+
+    /// For a window with a watched part: sharp enough to read small text in the crop, and
+    /// slower to make up for it.
+    public static let watched = ThumbnailSettings(maxPixelSize: CGSize(width: 2560, height: 1600), framesPerSecond: 2)
 }
 
 /// What a running stream reports.
@@ -102,6 +106,12 @@ public protocol CaptureBackend: AnyObject {
     func captureStill(
         of target: CaptureTarget, mode: CaptureMode, maxPixelSize: CGSize
     ) async throws -> CGImage
+    /// The window's size right now, in points, or nil when it cannot be told.
+    func windowSize(of windowID: UInt32) -> CGSize?
+}
+
+public extension CaptureBackend {
+    func windowSize(of windowID: UInt32) -> CGSize? { nil }
 }
 
 /// Owns capture for the whole app and is the one place the privacy rules are enforced
@@ -131,6 +141,9 @@ public final class MapCaptureController: CaptureControlling {
     public private(set) var streamStates: [SourceID: StreamState] = [:]
 
     @ObservationIgnored public var settings = ThumbnailSettings()
+    /// Whether part of this window is being watched. Read when its stream starts and for
+    /// each of its frames.
+    @ObservationIgnored public var isWatched: (Source) -> Bool = { _ in false }
     @ObservationIgnored private let backend: any CaptureBackend
     @ObservationIgnored private let policy: () -> PrivacyPolicy
     @ObservationIgnored private let currentSource: (SourceID) -> Source?
@@ -334,7 +347,7 @@ public final class MapCaptureController: CaptureControlling {
         let target = CaptureTarget(sourceID: sourceID, binding: binding, bundleID: current.bundleID)
         let mode = route(for: current)
         streamModes[sourceID] = mode
-        let settings = settings
+        let settings = isWatched(current) ? .watched : settings
         starts[sourceID] = Task { @MainActor [weak self] in
             guard let self, self.generations[sourceID] == generation else { return }
             defer {
@@ -385,7 +398,8 @@ public final class MapCaptureController: CaptureControlling {
             else { return }
             let at = self.now()
             self.lastSignals[sourceID] = at
-            continuation.yield(ThumbnailFrame(sourceID: sourceID, image: image, capturedAt: at))
+            continuation.yield(ThumbnailFrame(sourceID: sourceID, image: image, capturedAt: at,
+                                              windowSize: self.watchedSize(of: source)))
         }
     }
 
@@ -396,12 +410,15 @@ public final class MapCaptureController: CaptureControlling {
         }
         let target = CaptureTarget(sourceID: source.id, binding: binding, bundleID: current.bundleID)
         let requestedSession = session
+        let before = backend.windowSize(of: binding.windowID)
         let image = try await backend.captureStill(
             of: target, mode: route(for: current), maxPixelSize: CGSize(width: 2400, height: 1600))
         // Consent may have been withdrawn while the still was being taken.
         if let refusal = refusal(for: source) { throw CaptureError.refused(refusal) }
         guard requestedSession == session else { throw CaptureError.refused(.captureStopped) }
-        return ThumbnailFrame(sourceID: source.id, image: image, capturedAt: now())
+        // Resized while the still was being taken: its shape cannot be trusted.
+        let size = backend.windowSize(of: binding.windowID)
+        return ThumbnailFrame(sourceID: source.id, image: image, capturedAt: now(), windowSize: size == before ? size : nil)
     }
 
     public func stopCapture(of sourceID: SourceID) {
@@ -451,7 +468,8 @@ public final class MapCaptureController: CaptureControlling {
             lastSignals[sourceID] = capturedAt
             suspended.remove(sourceID)
             if streamStates[sourceID] != .running { streamStates[sourceID] = .running }
-            continuation.yield(ThumbnailFrame(sourceID: sourceID, image: image, capturedAt: capturedAt))
+            continuation.yield(ThumbnailFrame(sourceID: sourceID, image: image, capturedAt: capturedAt,
+                                              windowSize: watchedSize(of: source)))
         case .idle(let at):
             lastSignals[sourceID] = at
             suspended.remove(sourceID)
@@ -462,6 +480,12 @@ public final class MapCaptureController: CaptureControlling {
             // Even a clean system stop must not silently restart on the next refresh.
             streamStates[sourceID] = .failed(reason?.isEmpty == false ? reason! : "Sharing ended. Choose the window again.")
         }
+    }
+
+    /// Looked up only for watched windows, so other previews cost nothing extra.
+    private func watchedSize(of source: Source) -> CGSize? {
+        guard isWatched(source), let binding = source.binding else { return nil }
+        return backend.windowSize(of: binding.windowID)
     }
 
     static func describe(_ error: Error) -> String {
