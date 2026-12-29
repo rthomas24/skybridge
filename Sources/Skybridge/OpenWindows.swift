@@ -119,12 +119,13 @@ final class OpenWindowDiscovery: WindowDiscovering {
         guard AXIsProcessTrusted(), let running = NSRunningApplication(processIdentifier: pid),
               !running.isHidden else { return nil }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.3)
         func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
             var value: CFTypeRef?
+            // The limit belongs to one element, not to the app it came from.
+            AXUIElementSetMessagingTimeout(element, 0.3)
             return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
         }
-        guard let windows = read(app, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+        guard let windows = axElements(read(app, kAXWindowsAttribute)) else { return nil }
         return windows.map { window in
             var origin = CGPoint.zero, size = CGSize.zero
             if let value = read(window, kAXPositionAttribute), CFGetTypeID(value) == AXValueGetTypeID() {

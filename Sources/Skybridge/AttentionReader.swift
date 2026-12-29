@@ -49,7 +49,7 @@ actor AttentionReader {
 
     func read(_ apps: [App]) -> Reading {
         var reading = Reading(windows: Self.windowList())
-        for window in reading.windows where Self.isSystemPrompt(window) {
+        for window in reading.windows where Self.isSystemPrompt(window) && Self.isPartOfMacOS(window.pid) {
             let key = "system:\(window.pid):\(window.id)"
             reading.prompts.append(.init(key: key, app: "macOS", window: nil))
             reading.promptOwners[key] = window.pid
@@ -88,6 +88,13 @@ actor AttentionReader {
     static func isSystemPrompt(_ window: Window) -> Bool {
         systemPrompters.contains(window.owner) && window.alpha > 0
             && window.bounds.width >= 200 && window.bounds.height >= 80
+    }
+
+    /// Any app can call its process "SecurityAgent". Only macOS can run one from /System.
+    static func isPartOfMacOS(_ pid: Int32) -> Bool {
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+        return String(cString: path).hasPrefix("/System/")
     }
 
     static func windowList() -> [Window] {
@@ -132,10 +139,10 @@ actor AttentionReader {
         var value: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value)
         guard status == .success else { return status == .noValue || status == .attributeUnsupported ? (false, nil) : nil }
-        for window in value as? [AXUIElement] ?? [] {
+        for window in axElements(value) ?? [] {
             if copy(window, kAXModalAttribute) as? Bool == true { return (true, nil) }
             let box = frame(window)
-            for child in (copy(window, kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(80) {
+            for child in (axElements(copy(window, kAXChildrenAttribute)) ?? []).prefix(80) {
                 if copy(child, kAXRoleAttribute) as? String == kAXSheetRole {
                     return (true, box.flatMap { box in windows.first { near($0.bounds, box) }?.id })
                 }
@@ -157,9 +164,9 @@ actor AttentionReader {
     static func sheets(of pid: Int32) -> [CGRect]? {
         guard AXIsProcessTrusted() else { return nil }
         let app = AXUIElementCreateApplication(pid)
-        guard let windows = copy(app, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+        guard let windows = axElements(copy(app, kAXWindowsAttribute)) else { return nil }
         return windows.flatMap { window in
-            (copy(window, kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(80)
+            (axElements(copy(window, kAXChildrenAttribute)) ?? []).prefix(80)
                 .filter { copy($0, kAXRoleAttribute) as? String == kAXSheetRole }.compactMap(frame)
         }
     }
@@ -175,10 +182,10 @@ actor AttentionReader {
         else { return (nil, []) }
         let root = AXUIElementCreateApplication(dock.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.3)
-        guard let lists = Self.copy(root, kAXChildrenAttribute) as? [AXUIElement], !lists.isEmpty else { return (nil, []) }
+        guard let lists = axElements(Self.copy(root, kAXChildrenAttribute)), !lists.isEmpty else { return (nil, []) }
         var found: [String: AttentionEngine.Badge] = [:]
         for list in lists {
-            guard let items = Self.copy(list, kAXChildrenAttribute) as? [AXUIElement] else { return (nil, []) }
+            guard let items = axElements(Self.copy(list, kAXChildrenAttribute)) else { return (nil, []) }
             for item in items {
                 var value: CFTypeRef?
                 AXUIElementSetMessagingTimeout(item, 0.3)

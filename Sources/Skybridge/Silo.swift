@@ -811,7 +811,7 @@ final class LiveSiloSystem: SiloSystem {
         for attempt in 0..<attempts where matches.isEmpty {
             if attempt > 0 { Thread.sleep(forTimeInterval: 0.05) }
             guard let info = Self.info(binding), let rect = Self.bounds(info) else { break }
-            matches = (AX.copy(application, kAXWindowsAttribute) as? [AXUIElement] ?? []).filter { element in
+            matches = (axElements(AX.copy(application, kAXWindowsAttribute)) ?? []).filter { element in
                 guard let frame = AX.frame(element), TileGrid.matches(frame, rect) else { return false }
                 return !taken.contains { CFEqual($0, element) }
             }
@@ -959,6 +959,10 @@ enum Foreground {
 
 extension LiveSiloSystem: StackSpaceSystem {
     var pointerIsDown: Bool { NSEvent.pressedMouseButtons != 0 }
+    var displays: [CGRect] {
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        return NSScreen.screens.map { StackLayout.flip($0.frame, primaryHeight: height) }
+    }
 
     func neighbors() -> [StackNeighbor] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],

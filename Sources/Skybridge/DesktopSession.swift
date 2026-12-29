@@ -159,7 +159,7 @@ final class DesktopSession {
             var handoff = PickerReturn.Activation(initialPID: initialPID)
             let start = ContinuousClock.now
             let began = ProcessInfo.processInfo.systemUptime
-            let tracing = ProcessInfo.processInfo.environment["SKYBRIDGE_PICKER_QA"] == "1"
+            let tracing = Developer.setting("SKYBRIDGE_PICKER_QA") == "1"
             for delay in [50, 100, 150, 250, 350, 300] {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
                 guard !Task.isCancelled, let self, let window, self.window === window,
@@ -440,7 +440,7 @@ final class DesktopSession {
     }
 
     func exit() {
-        if ProcessInfo.processInfo.environment["SKYBRIDGE_TRACE"] == "1" {
+        if Developer.setting("SKYBRIDGE_TRACE") == "1" {
             FileHandle.standardError.write(Data(("EXIT\n" + Thread.callStackSymbols.prefix(14).joined(separator: "\n") + "\n").utf8))
         }
         guard restore() else { return }

@@ -54,7 +54,7 @@ enum PermissionCopy {
         name: "Accessibility", badge: "Optional, recommended",
         purpose: "Lets Skybridge bring the exact window or browser tab you pick to the front and arrange windows.")
 
-    static let privacy = "Everything stays on this Mac. No pictures are saved, and nothing is sent anywhere."
+    static let privacy = "What is in your windows stays on this Mac. No pictures are saved or sent anywhere."
 
     static let more = [
         "Previews are live pictures only. No recording, no sound, nothing saved.",

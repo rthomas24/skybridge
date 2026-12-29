@@ -26,6 +26,7 @@ BUILD="${SKYBRIDGE_BUILD:-$(git rev-list --count HEAD)}"
 PROFILE="${SKYBRIDGE_NOTARY_PROFILE:-skybridge-notary}"
 RELEASE_ID="dev.skybridge.Skybridge"
 MIN_MACOS="14.0"
+FEED="https://github.com/rthomas24/skybridge/releases/latest/download/appcast.xml"
 PUBLIC_KEY="Resources/sparkle-public-key.txt"
 WORK="$PWD/dist/work"
 MOUNT=""
@@ -150,7 +151,7 @@ mount_image() {
 }
 
 verify_release() { # image
-    local image="$1" app signature
+    local image="$1" app signature key
     [ -f "$image" ] || fail "no such file: $image"
     codesign --verify --strict "$image" || fail "the disk image is not signed."
     xcrun stapler validate "$image" || fail "no notarization ticket is stapled to the image."
@@ -165,6 +166,11 @@ verify_release() { # image
     grep -q '^Timestamp=' <<<"$signature" || fail "the signature has no secure timestamp."
     [ "$(plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist" 2>/dev/null)" = "$(tr -d '[:space:]' < "$PUBLIC_KEY")" ] \
         || fail "the app does not carry the update key, so it could not update itself."
+    [ "$(plutil -extract SUFeedURL raw "$app/Contents/Info.plist" 2>/dev/null)" = "$FEED" ] || fail "unexpected update address."
+    for key in SURequireSignedFeed SUVerifyUpdateBeforeExtraction; do
+        [ "$(plutil -extract $key raw "$app/Contents/Info.plist" 2>/dev/null)" = true ] || fail "$key is off."
+    done
+    if grep -aq SKYBRIDGE_BENCH "$app/Contents/MacOS/Skybridge"; then fail "the app has the developer switches."; fi
     xcrun stapler validate "$app" || fail "no notarization ticket is stapled to the app."
     spctl --assess --type execute "$app" || fail "Gatekeeper rejects the app."
     unmount
@@ -175,11 +181,14 @@ release() {
     preflight || fail "nothing was built. A release needs everything marked MISSING above."
     local app="$WORK/Skybridge.app" image="$WORK/Skybridge-$VERSION.dmg" final="dist/release/Skybridge-$VERSION.dmg"
     [ ! -e "$final" ] || fail "$final already exists. Move it away or raise SKYBRIDGE_VERSION."
+    local source; source="$(git rev-parse HEAD)"
     rm -rf "$WORK"; mkdir -p "$WORK"
-    SKYBRIDGE_UNIVERSAL=1 SKYBRIDGE_STRICT_SIGN=1 SKYBRIDGE_SIGN_IDENTITY="$IDENTITY" \
+    SKYBRIDGE_DEVELOPER=0 SKYBRIDGE_UNIVERSAL=1 SKYBRIDGE_STRICT_SIGN=1 SKYBRIDGE_SIGN_IDENTITY="$IDENTITY" \
         SKYBRIDGE_BUNDLE_ID="$RELEASE_ID" SKYBRIDGE_APP="$app" SKYBRIDGE_APP_NAME=Skybridge \
         SKYBRIDGE_VERSION="$VERSION" SKYBRIDGE_BUILD="$BUILD" CONFIG=release scripts/make-app.sh
     check_app "$app" "$RELEASE_ID"
+    [ -z "$(git status --porcelain)" ] && [ "$(git rev-parse HEAD)" = "$source" ] \
+        || fail "the source changed during the build."
 
     # The app gets its own ticket first, so it still opens offline once it has been copied
     # out of the image. A zip can be notarized but not stapled; it is only the envelope.
@@ -200,7 +209,8 @@ release() {
     .build/artifacts/sparkle/Sparkle/bin/generate_appcast \
         --download-url-prefix "https://github.com/rthomas24/skybridge/releases/download/v$VERSION/" \
         -o "$feed/appcast.xml" "$feed"
-    grep -q 'sparkle:edSignature=' "$feed/appcast.xml" || fail "the update feed is not signed."
+    grep -q 'sparkle:edSignature=' "$feed/appcast.xml" || fail "the download is not signed in the update feed."
+    grep -q '^edSignature: ' "$feed/appcast.xml" || fail "the update feed itself is not signed."
     mv "$feed/appcast.xml" dist/release/appcast.xml
     mv "$image" "$final"
     (cd dist/release && shasum -a 256 "$(basename "$final")" > "$(basename "$final").sha256")

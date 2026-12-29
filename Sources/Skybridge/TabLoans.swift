@@ -153,7 +153,7 @@ final class TabLoans {
                 .lazy.compactMap { search($0, 0) }.first
     }
 
-    private static func children(_ element: AXUIElement) -> [AXUIElement] { copy(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+    private static func children(_ element: AXUIElement) -> [AXUIElement] { axElements(copy(element, kAXChildrenAttribute)) ?? [] }
     private static func title(_ element: AXUIElement) -> String { copy(element, kAXTitleAttribute) as? String ?? "" }
     private static func copy(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
         var value: CFTypeRef?

@@ -169,8 +169,9 @@ struct RootView: View {
                     PerfBench.time("attention") {
                         Attention.shared.scan(previews: shared, map: map, tabs: BrowserTabs.shared.tabs, apps: apps)
                     }
-                } else if !Attention.shared.signals.isEmpty, map.capture.isStopped {
-                    Attention.shared.clearAll()
+                } else {
+                    Attention.shared.forgetPictures()
+                    if !Attention.shared.signals.isEmpty, map.capture.isStopped { Attention.shared.clearAll() }
                 }
                 try? await Task.sleep(for: .seconds(1))
             }

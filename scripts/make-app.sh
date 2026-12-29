@@ -16,6 +16,7 @@
 #   SKYBRIDGE_APP=path.app     where to put the app (default dist/Skybridge.app)
 #   SKYBRIDGE_APP_NAME=name    the name macOS shows (default Skybridge)
 #   SKYBRIDGE_VERSION, SKYBRIDGE_BUILD
+#   SKYBRIDGE_DEVELOPER=1      include the measuring and debugging switches; never in a release
 #   SKYBRIDGE_STRICT_SIGN=1    switch on updates (see Resources/sparkle-public-key.txt), use SKYBRIDGE_SIGN_IDENTITY exactly, with a secure timestamp,
 #                              and stop on any problem instead of falling back to ad hoc
 set -euo pipefail
@@ -34,7 +35,14 @@ if [ "$STRICT" = 1 ] && [ -z "${SKYBRIDGE_SIGN_IDENTITY:-}" ]; then
 fi
 
 BUILD_ARGS=(-c "$CONFIG")
+SCRATCH=.build
 if [ "${SKYBRIDGE_UNIVERSAL:-0}" = 1 ]; then BUILD_ARGS+=(--arch arm64 --arch x86_64); fi
+if [ "${SKYBRIDGE_DEVELOPER:-0}" = 1 ]; then
+    if [ "$STRICT" = 1 ]; then echo "A release cannot include the developer switches." >&2; exit 1; fi
+    # Kept apart, so that nothing compiled this way can end up in another build.
+    SCRATCH=.build/developer
+    BUILD_ARGS+=(-Xswiftc -DSKYBRIDGE_DEVELOPER --scratch-path "$SCRATCH")
+fi
 swift build "${BUILD_ARGS[@]}" --product Skybridge
 BIN="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)/Skybridge"
 
@@ -48,7 +56,7 @@ cp Resources/Skybridge.icns Resources/SkybridgeTemplate.png Resources/SkybridgeT
     "$APP/Contents/Resources/"
 
 # Sparkle, for one-click updates. Its XPC services are only for sandboxed apps.
-SPARKLE=".build/artifacts/sparkle/Sparkle"
+SPARKLE="$SCRATCH/artifacts/sparkle/Sparkle"
 FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
 mkdir -p "$APP/Contents/Frameworks"
 ditto "$SPARKLE/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$FRAMEWORK"

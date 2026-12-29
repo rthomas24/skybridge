@@ -2,6 +2,19 @@ import AppKit
 import SkybridgeCore
 import SkybridgeMap
 
+/// Switches for measuring and debugging, read from the environment. Only a build made with
+/// `SKYBRIDGE_DEVELOPER=1 scripts/make-app.sh` has them. In every other build, the download
+/// included, they do nothing, so no other app can use them to steer Skybridge.
+enum Developer {
+    static func setting(_ name: StaticString) -> String? {
+        #if SKYBRIDGE_DEVELOPER
+        return ProcessInfo.processInfo.environment["\(name)"].flatMap { $0.isEmpty ? nil : $0 }
+        #else
+        return nil
+        #endif
+    }
+}
+
 /// Timing harness for `scripts/bench.sh`. Does nothing unless `SKYBRIDGE_BENCH` names a
 /// file to write. It measures what a person waits for: previews appearing, a chosen
 /// window coming to the front, coming back to the grid, and how busy the app is while it
@@ -9,8 +22,7 @@ import SkybridgeMap
 /// fixture apps only, through the same code path as a click, and generates no input.
 @MainActor
 final class PerfBench {
-    static let shared: PerfBench? = ProcessInfo.processInfo.environment["SKYBRIDGE_BENCH"]
-        .flatMap { $0.isEmpty ? nil : PerfBench(output: $0) }
+    static let shared: PerfBench? = Developer.setting("SKYBRIDGE_BENCH").map { PerfBench(output: $0) }
 
     enum Request { case open(SourceID, stack: Bool), back }
     static let request = Notification.Name("Skybridge.bench.request")
@@ -107,7 +119,7 @@ final class PerfBench {
         }
         let targets = fixtures()
         try? await Task.sleep(for: .seconds(2))
-        let quick = ProcessInfo.processInfo.environment["SKYBRIDGE_BENCH_QUICK"] == "1"
+        let quick = Developer.setting("SKYBRIDGE_BENCH_QUICK") == "1"
 
         // Idle: the grid just sits there showing live previews.
         if !quick {
@@ -185,7 +197,7 @@ final class PerfBench {
 
         write(phase: "stack")
         // A window that opens while the grid is showing.
-        if let path = ProcessInfo.processInfo.environment["SKYBRIDGE_BENCH_LAUNCH"], !path.isEmpty {
+        if let path = Developer.setting("SKYBRIDGE_BENCH_LAUNCH") {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = false
             config.addsToRecentItems = false

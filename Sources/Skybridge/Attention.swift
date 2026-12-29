@@ -254,7 +254,9 @@ final class Attention {
     static func key(_ source: Source) -> String { "window:" + source.id.description }
     static func key(app pid: Int32) -> String { "app:\(pid)" }
     static func key(prompt pid: Int32) -> String { "prompt:\(pid)" }
-    static func key(_ tab: BrowserTab) -> String { "tab:\(tab.processID):" + AttentionEngine.stem(of: tab.title) }
+    /// Holds a number made from the title, not the title: keys outlive the list of tabs.
+    /// Swift makes it differently on every launch.
+    static func key(_ tab: BrowserTab) -> String { "tab:\(tab.processID):\(AttentionEngine.stem(of: tab.title).hashValue)" }
 
     func signal(for source: Source) -> AttentionSignal? {
         let own = Self.key(source)
@@ -283,6 +285,15 @@ final class Attention {
     func dismiss(_ signal: AttentionSignal) { engine.dismiss(signal.key); publish() }
     func dismissAll() { engine.dismissAll(); publish() }
     func clearAll() { engine.clearAll(); pictures = [:]; sampled = [:]; watch += 1; publish() }
+
+    /// The screen is locked or capture has stopped: not even the tiny grey pictures stay.
+    /// Alerts do, because the news is still news afterwards.
+    func forgetPictures() {
+        guard !pictures.isEmpty || sampling else { return }
+        pictures = [:]
+        sampled = [:]
+        watch += 1
+    }
 
     private func publish() {
         let next = engine.signals.enumerated()

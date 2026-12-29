@@ -25,6 +25,7 @@ private final class FakeNeighbors: StackSpaceSystem {
     }
     var isTrusted = true
     var pointerIsDown = false
+    var displays = [CGRect(x: 0, y: 0, width: 1920, height: 1080)]
     var windows: [UInt32: Window] = [:]
     var unreachable: Set<UInt32> = []
     func add(_ id: UInt32, _ rect: CGRect) -> Window {
@@ -162,6 +163,26 @@ private final class FakeNeighbors: StackSpaceSystem {
         reused.rect = CGRect(x: 10, y: 60, width: 640, height: 480)
         make(system, disk).recover()
         #expect(window.rect == area && reused.rect.width == 640 && disk.moves.isEmpty)
+    }
+
+    @Test func aFileSomeoneElseWroteCannotPutAWindowJustAnywhere() {
+        let displays = [display, CGRect(x: 1920, y: 0, width: 1440, height: 900)]
+        func move(_ place: CGRect) -> StackMove { StackMove(processID: 1, windowID: 1, original: place, fitted: area) }
+        let real = [CGRect(x: 54, y: 32, width: 1605, height: 977), CGRect(x: 2000, y: 40, width: 800, height: 600),
+                    CGRect(x: -700, y: 60, width: 800, height: 600)].map(move)
+        let made = [CGRect(x: 9000, y: 9000, width: 800, height: 600), CGRect(x: 0, y: 0, width: 90000, height: 90000),
+                    CGRect(x: 10, y: 10, width: 2, height: 2), CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 600)].map(move)
+        #expect(StackMove.plausible(made + real, displays: displays) == real)
+        #expect(StackMove.plausible(real, displays: []).isEmpty)
+        #expect(StackMove.plausible(Array(repeating: real[0], count: 5000), displays: displays).count == 200)
+
+        // At launch such an entry is dropped and the window stays where it is.
+        let system = FakeNeighbors(), disk = Disk()
+        let window = system.add(1, CGRect(x: 100, y: 100, width: 700, height: 500))
+        disk.moves = [StackMove(processID: 5, windowID: 1,
+                                original: CGRect(x: 9000, y: 9000, width: 700, height: 500), fitted: window.rect)]
+        make(system, disk).recover()
+        #expect(window.rect.minX == 100 && disk.moves.isEmpty)
     }
 
     @Test func aWindowThatSlipsAfterItIsPutBackIsMovedOnceMore() {

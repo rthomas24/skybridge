@@ -160,6 +160,33 @@ struct AttentionTests {
         #expect(!AttentionReader.isSystemPrompt(window("Notification Center")))
     }
 
+    @Test func onlyAppleCanAskAsMacOS() throws {
+        // This test runs from the project folder, whatever it might call itself.
+        #expect(!AttentionReader.isPartOfMacOS(ProcessInfo.processInfo.processIdentifier))
+        let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
+        if let finder { #expect(AttentionReader.isPartOfMacOS(finder.processIdentifier)) }
+        #expect(!AttentionReader.isPartOfMacOS(-1))
+    }
+
+    @MainActor @Test func aTabsKeyDoesNotHoldItsTitle() {
+        func tab(_ title: String) -> BrowserTab { BrowserTab(processID: 5, appName: "Browser", window: 0, index: 0, title: title, isSelected: false) }
+        let key = Attention.key(tab("(3) Private title"))
+        #expect(!key.contains("Private") && key.hasPrefix("tab:"))
+        #expect(key == Attention.key(tab("(4) Private title")) && key != Attention.key(tab("(3) Other")))
+    }
+
+    @Test func aListFromAnotherAppHoldsElementsOnly() {
+        let element = AXUIElementCreateSystemWide()
+        #expect(axElements([element, "text", 5] as CFArray)?.count == 1)
+        #expect(axElements("text" as CFString) == nil && axElements(nil) == nil)
+    }
+
+    @Test func theSwitchesForMeasuringAreNotInOrdinaryBuilds() {
+        setenv("SKYBRIDGE_BENCH", "/tmp/never", 1)
+        defer { unsetenv("SKYBRIDGE_BENCH") }
+        #expect(Developer.setting("SKYBRIDGE_BENCH") == nil)
+    }
+
     // MARK: Titles and pictures
 
     @Test func aFallingCountUpdatesAndZeroClears() {

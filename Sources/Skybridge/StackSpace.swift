@@ -52,6 +52,20 @@ struct StackMove: Codable, Equatable {
     var fitted: CGRect
     var binding: WindowBinding { WindowBinding(processID: processID, windowID: windowID) }
 
+    /// The file can be written by anything that runs as this person, so only places a window
+    /// can really have had are taken from it, and no more than a desktop could hold.
+    static func plausible(_ moves: [StackMove], displays: [CGRect]) -> [StackMove] {
+        moves.prefix(200).filter { move in
+            let place = move.original
+            return [place.minX, place.minY, place.width, place.height].allSatisfy(\.isFinite)
+                && displays.contains { display in
+                    let shown = display.intersection(place)
+                    return shown.width >= 40 && shown.height >= 40
+                        && place.width <= display.width * 2 && place.height <= display.height * 2
+                }
+        }
+    }
+
     /// True if the window should go back. One that was made narrower gets its size back.
     /// One that was only shifted stays if the person has moved it since.
     func shouldRestore(from current: CGRect) -> Bool {
@@ -75,6 +89,8 @@ struct StackNeighbor: Equatable {
 @MainActor
 protocol StackSpaceSystem: AnyObject {
     var isTrusted: Bool { get }
+    /// Every display, in Accessibility coordinates.
+    var displays: [CGRect] { get }
     /// True during a drag or resize, when nothing may be moved.
     var pointerIsDown: Bool { get }
     /// Ordinary windows of other apps on the current Space, in Accessibility coordinates.
@@ -205,7 +221,7 @@ final class StackSpace {
     func recover() {
         let left = load()
         guard !left.isEmpty, system.isTrusted else { return }
-        for move in left {
+        for move in StackMove.plausible(left, displays: system.displays) {
             guard let handle = system.handle(for: move.binding, avoiding: []), let current = handle.frame,
                   move.shouldRestore(from: current) else { continue }
             handle.place(move.original)

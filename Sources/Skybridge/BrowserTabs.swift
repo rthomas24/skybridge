@@ -200,7 +200,7 @@ final class BrowserTabs {
     nonisolated static func windows(of pid: Int32) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.3)
-        return (copy(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).filter {
+        return (axElements(copy(app, kAXWindowsAttribute)) ?? []).filter {
             string($0, kAXSubroleAttribute) == kAXStandardWindowSubrole
         }
     }
@@ -213,7 +213,7 @@ final class BrowserTabs {
             title: isTab ? string(element, kAXTitleAttribute) : nil,
             selected: isTab && (copy(element, kAXValueAttribute) as? NSNumber)?.boolValue == true,
             frame: isTab ? frame(element) : nil,
-            children: { (copy(element, kAXChildrenAttribute) as? [AXUIElement] ?? []).map(node) })
+            children: { (axElements(copy(element, kAXChildrenAttribute)) ?? []).map(node) })
     }
 
     private nonisolated static func tabElements(in window: AXUIElement) -> [AXUIElement]? {
@@ -222,7 +222,7 @@ final class BrowserTabs {
             visited += 1
             let role = string(element, kAXRoleAttribute)
             guard depth <= TabStrip.maxDepth, visited <= TabStrip.maxNodes, role != "AXWebArea" else { return nil }
-            let children = copy(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            let children = axElements(copy(element, kAXChildrenAttribute)) ?? []
             if role == "AXTabGroup" {
                 let tabs = children.filter {
                     string($0, kAXRoleAttribute) == "AXRadioButton" && string($0, kAXSubroleAttribute) == "AXTabButton"
@@ -239,6 +239,8 @@ final class BrowserTabs {
 
     private nonisolated static func copy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
+        // The limit belongs to one element, not to the app it came from.
+        AXUIElementSetMessagingTimeout(element, 0.3)
         return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
     }
 

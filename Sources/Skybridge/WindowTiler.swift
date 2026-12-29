@@ -211,7 +211,7 @@ final class WindowTiler {
 
         let application = AXUIElementCreateApplication(binding.processID)
         AXUIElementSetMessagingTimeout(application, 0.3)
-        guard let elements = attribute(application, kAXWindowsAttribute).1 as? [AXUIElement],
+        guard let elements = axElements(attribute(application, kAXWindowsAttribute).1),
               let hit = TileGrid.uniqueIndex(rect, in: elements.map(frame)) else { throw failure }
         let element = elements[hit]
         AXUIElementSetMessagingTimeout(element, 0.3)
@@ -219,7 +219,7 @@ final class WindowTiler {
               attribute(element, kAXMinimizedAttribute).1 as? Bool == false,
               attribute(element, kAXModalAttribute).1 as? Bool == false,
               attribute(element, "AXFullScreen").1 as? Bool != true,
-              let children = attribute(element, kAXChildrenAttribute).1 as? [AXUIElement],
+              let children = axElements(attribute(element, kAXChildrenAttribute).1),
               !children.contains(where: { attribute($0, kAXRoleAttribute).1 as? String == kAXSheetRole })
         else { throw failure }
         for key in [kAXPositionAttribute, kAXSizeAttribute] {
