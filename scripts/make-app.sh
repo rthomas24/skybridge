@@ -49,6 +49,9 @@ BIN="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)/Skybridge"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$BIN" "$APP/Contents/MacOS/Skybridge"
+# The linker notes where each file was compiled, which includes the account name of whoever
+# built it. Nothing needs that in the app.
+strip -S "$APP/Contents/MacOS/Skybridge"
 
 # App icon and the monochrome menu bar template (Resources/, from the v2 logo).
 mkdir -p "$APP/Contents/Resources"

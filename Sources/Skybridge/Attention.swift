@@ -123,6 +123,8 @@ struct AttentionEngine {
     mutating func clearAll() {
         signals = []
         busySince = [:]
+        lastChange = [:]
+        counts = [:]
     }
 
     /// Dock badges, by Dock item, including apps that are not running. Only a badge that
@@ -284,7 +286,15 @@ final class Attention {
     func acknowledge(key: String) { engine.clear(key); publish() }
     func dismiss(_ signal: AttentionSignal) { engine.dismiss(signal.key); publish() }
     func dismissAll() { engine.dismissAll(); publish() }
-    func clearAll() { engine.clearAll(); pictures = [:]; sampled = [:]; watch += 1; publish() }
+    func clearAll() {
+        engine.clearAll()
+        pictures = [:]
+        sampled = [:]
+        owners = [:]
+        windowOrder = []
+        watch += 1
+        publish()
+    }
 
     /// The screen is locked or capture has stopped: not even the tiny grey pictures stay.
     /// Alerts do, because the news is still news afterwards.

@@ -168,6 +168,20 @@ struct AttentionTests {
         #expect(!AttentionReader.isPartOfMacOS(-1))
     }
 
+    @Test func onlyMacOSSaysWhetherTheScreenIsLocked() {
+        #expect(AppDelegate.isLocked(["CGSSessionScreenIsLocked": 1]))
+        #expect(!AppDelegate.isLocked(["CGSSessionScreenIsLocked": 0]) && !AppDelegate.isLocked([:]) && !AppDelegate.isLocked(nil))
+    }
+
+    @Test func clearingAlsoForgetsCounts() {
+        var engine = AttentionEngine()
+        engine.observe(title: "(1) Chat", key: "w", app: "Chat", isFront: false)
+        engine.clearAll()
+        // The first look afterwards is a new baseline, not news.
+        engine.observe(title: "(5) Chat", key: "w", app: "Chat", isFront: false)
+        #expect(engine.signals.isEmpty)
+    }
+
     @MainActor @Test func aTabsKeyDoesNotHoldItsTitle() {
         func tab(_ title: String) -> BrowserTab { BrowserTab(processID: 5, appName: "Browser", window: 0, index: 0, title: title, isSelected: false) }
         let key = Attention.key(tab("(3) Private title"))

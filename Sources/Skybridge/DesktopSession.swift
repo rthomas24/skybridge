@@ -443,6 +443,8 @@ final class DesktopSession {
         if Developer.setting("SKYBRIDGE_TRACE") == "1" {
             FileHandle.standardError.write(Data(("EXIT\n" + Thread.callStackSymbols.prefix(14).joined(separator: "\n") + "\n").utf8))
         }
+        // First, so the pictures are gone even if a window cannot be put back.
+        AppDelegate.store?.stopCaptureAndPurge()
         guard restore() else { return }
         silo.end()
         stackOn = false

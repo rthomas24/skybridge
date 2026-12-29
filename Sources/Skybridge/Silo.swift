@@ -862,6 +862,8 @@ final class LiveSiloSystem: SiloSystem {
 private enum AX {
     static func copy(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
         var value: CFTypeRef?
+        // An app that hangs must not hold Skybridge up. The limit belongs to one element.
+        AXUIElementSetMessagingTimeout(element, 0.5)
         return AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success ? value : nil
     }
 

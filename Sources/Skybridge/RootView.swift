@@ -164,14 +164,17 @@ struct RootView: View {
         .task {
             // Attention signals: look once a second unless capture is stopped or the person is
             // away. What was raised before a break is still there after it.
+            var cleared = false
             while !Task.isCancelled {
                 if !session.screenAway, !map.capture.isStopped {
+                    cleared = false
                     PerfBench.time("attention") {
                         Attention.shared.scan(previews: shared, map: map, tabs: BrowserTabs.shared.tabs, apps: apps)
                     }
                 } else {
                     Attention.shared.forgetPictures()
-                    if !Attention.shared.signals.isEmpty, map.capture.isStopped { Attention.shared.clearAll() }
+                    // Once is enough: nothing is gathered until capture starts again.
+                    if map.capture.isStopped, !cleared { Attention.shared.clearAll(); cleared = true }
                 }
                 try? await Task.sleep(for: .seconds(1))
             }

@@ -88,6 +88,25 @@ enum Composition {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var store: WorkspaceStore?
     static var screenLocked = false
+    private static var unlocking: Task<Void, Never>?
+
+    /// Any app can send the "unlocked" message, so macOS itself is asked. It can be a moment
+    /// behind the real message, so this keeps asking until the screen is open.
+    static func unlockWhenTrue() {
+        unlocking?.cancel()
+        unlocking = Task { @MainActor in
+            while isLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) {
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            screenLocked = false
+            DesktopSession.shared.screenAway = false
+        }
+    }
+
+    nonisolated static func isLocked(_ session: [String: Any]?) -> Bool {
+        (session?["CGSSessionScreenIsLocked"] as? NSNumber)?.boolValue ?? false
+    }
     private var observers: [NSObjectProtocol] = []
     private var statusItem: NSStatusItem?
 
@@ -233,6 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
         ) { _ in
             MainActor.assumeIsolated {
+                AppDelegate.unlocking?.cancel()
                 AppDelegate.screenLocked = true
                 DesktopSession.shared.screenAway = true
                 AppDelegate.store?.stopCaptureAndPurge()
@@ -242,8 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
         ) { _ in
             MainActor.assumeIsolated {
-                AppDelegate.screenLocked = false
-                DesktopSession.shared.screenAway = false
+                AppDelegate.unlockWhenTrue()
             }
         })
     }

@@ -171,6 +171,7 @@ verify_release() { # image
         [ "$(plutil -extract $key raw "$app/Contents/Info.plist" 2>/dev/null)" = true ] || fail "$key is off."
     done
     if grep -aq SKYBRIDGE_BENCH "$app/Contents/MacOS/Skybridge"; then fail "the app has the developer switches."; fi
+    if grep -rqa "/Users/" "$app/Contents/MacOS"; then fail "the app contains a path from the Mac that built it."; fi
     xcrun stapler validate "$app" || fail "no notarization ticket is stapled to the app."
     spctl --assess --type execute "$app" || fail "Gatekeeper rejects the app."
     unmount
