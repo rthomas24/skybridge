@@ -11,7 +11,8 @@ See every open window, live, on one screen. Click one to work in it.</p>
 
 ## Start in three steps
 
-1. **Build and open Skybridge.** There is no public download yet. See [Build it](#build-it).
+1. **[Download Skybridge](https://github.com/rthomas24/skybridge/releases/latest)**, open the
+   `.dmg` file, and drag Skybridge into Applications. [Install steps](Docs/INSTALL.md).
 2. **Allow Screen Recording**, so it can show your windows. Allow **Accessibility** too, so
    it can open and arrange them. [What each one is for](#permissions-and-privacy).
 3. **Click the Skybridge icon in the menu bar.** Click it again to go back to
@@ -105,28 +106,33 @@ What happens to your data:
   OpenAI's service. A window that was hidden behind others stops being private
   once its preview is on screen.
 - **Skybridge never types or clicks for you.** It does not generate keyboard or
-  pointer input. With Accessibility it can raise, move and resize windows and
-  select a browser tab, and nothing else.
+  pointer input. With Accessibility it acts only on what you choose: it raises, moves
+  and resizes windows, brings back a minimized or hidden one you open, and selects
+  a browser tab. When you drag a Chrome tab into a split it uses Chrome's own menu
+  commands to give the tab its own window, and to put it back.
 - **Tab titles are shown too.** With Accessibility allowed, the titles of open
   Chrome tabs are listed, including tabs in Incognito windows. Skybridge reads
   titles and which tab is selected, never addresses or page content. Titles are
   held in memory while Skybridge is showing, cleared when it is hidden or the
   screen locks, and never saved.
 - **Alerts do not read your messages.** Skybridge checks whether a question is open and
-  what number is on a Dock badge, not what the question says. An alert names only the app
+  what number is on a Dock badge or in a window or tab title, such as "(3) Inbox", not
+  what the question says. An alert names only the app
   and the reason. "May be done" is a guess, made when a busy window goes still.
 - **Open with Skydive does not listen.** While it is on, Skybridge asks macOS whether
   Skydive is using the microphone, yes or no. It never opens the microphone, and it
   hears no sound and sees no keys.
-- **What is written to disk.** Settings only, on this Mac: no pictures, no
-  window titles, no tab titles and no list of windows outside your workspaces. Your
+- **What is written to disk.** Only what Skybridge needs, on this Mac: no pictures, no
+  window titles and no tab titles. Your
   privacy settings and any tasks are kept in
-  `~/Library/Application Support/Skybridge/workspace.json`. Workspaces and your color
+  `~/Library/Application Support/Skybridge/workspace.json`. While Stack is on, the numbers
+  and positions of the windows it moved are kept in `stack-windows.json` beside it, so they
+  can go back even after a crash. That file goes away when Stack is turned off. Workspaces and your color
   scheme, Dock and Skydive choices are kept in the app's preferences. A workspace is its
   name and, for each window, the app and the number macOS gave that window. Remove a workspace to forget it, or
   delete the file and the preferences to forget everything.
 
-## Build it
+## Build it yourself
 
 With Xcode 26 installed, run these commands from the project folder.
 
