@@ -149,6 +149,12 @@ struct RootView: View {
                 opening = nil
                 stacked = false
                 session.show()
+            case .enlarge(let id)?: session.expanded = id?.description
+            case .shelf(let on)?: shelf = on
+            case .work(let ids)?:
+                // The same as opening a workspace whose windows are all previewed already.
+                group = ids
+                order = (ids ?? []).map(\.description)
             case nil: break
             }
         }

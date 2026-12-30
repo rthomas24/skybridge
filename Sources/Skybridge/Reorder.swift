@@ -191,6 +191,10 @@ struct ReorderList<Item: Identifiable, Cell: View>: View {
             }
         }
         .frame(width: size.width, height: scrolls ? (frames.last?.maxY ?? 0) : size.height, alignment: .topLeading)
+        .background { if let bench = PerfBench.shared { GeometryReader { geo in
+            let _ = bench.list = (geo.frame(in: .global), frames)
+            Color.clear
+        } } }
         .coordinateSpace(name: Self.space)
     }
     private static var space: String { "reorder" }

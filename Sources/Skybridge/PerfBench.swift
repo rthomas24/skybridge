@@ -24,7 +24,7 @@ enum Developer {
 final class PerfBench {
     static let shared: PerfBench? = Developer.setting("SKYBRIDGE_BENCH").map { PerfBench(output: $0) }
 
-    enum Request { case open(SourceID, stack: Bool), back }
+    enum Request { case open(SourceID, stack: Bool), back, enlarge(SourceID?), shelf(Bool), work([SourceID]?) }
     static let request = Notification.Name("Skybridge.bench.request")
     nonisolated static let fixtureBundle = "dev.skybridge.BenchFixtures"
     nonisolated static let lateBundle = "dev.skybridge.BenchFixturesLate"
@@ -40,6 +40,12 @@ final class PerfBench {
     private var watchStalls = false
     private var timer: Timer?
     private var started = false
+    /// Where the list last drawn, the grid or the Stack, has its cards in the window.
+    var list: (frame: CGRect, cards: [CGRect]) = (.zero, [])
+    /// Fixture windows whose picture never stops changing, for the age of what is shown.
+    private var watchedAges: [(name: String, shownAt: () -> Date?)] = []
+    private var gapName: String?
+    private var spans: [String: [Double]] = [:]
 
     private init(output: String) { self.output = output }
 
@@ -121,13 +127,31 @@ final class PerfBench {
         try? await Task.sleep(for: .seconds(2))
         let quick = Developer.setting("SKYBRIDGE_BENCH_QUICK") == "1"
 
+        // For a profiler: the same few things over and over.
+        if let loop = Developer.setting("SKYBRIDGE_BENCH_LOOP"), let first = targets.first, let binding = first.binding {
+            for _ in 0..<12 {
+                if loop == "changes" {
+                    await change("enlarge", .enlarge(first.id))
+                    await change("showAll", .enlarge(nil))
+                    await change("allWindows", .shelf(true))
+                    await change("allWindowsBack", .shelf(false))
+                } else {
+                    await settle()
+                    await open(first.id, binding: binding, stack: false, name: "open.grid")
+                    try? await Task.sleep(for: .milliseconds(200))
+                    post(.back)
+                }
+            }
+            return finish(error: nil)
+        }
+
         // Idle: the grid just sits there showing live previews.
         if !quick {
         samples["draw.latency"] = []
         let before = drawnFrames, cpu = Self.cpuSeconds(), idleStart = Self.now
         lastTick = Self.now
         watchStalls = true
-        try? await Task.sleep(for: .seconds(8))
+        try? await Task.sleep(for: .seconds(3))
         watchStalls = false
         let idle = Self.now - idleStart
         record("idle.cpuPercent", (Self.cpuSeconds() - cpu) / idle / 1000 * 100)
@@ -136,6 +160,7 @@ final class PerfBench {
         samples["idle.previews"] = [Double(lastDrawn.count)]
         }
 
+        await extras(store: store, map: map, targets: targets, quick: quick)
         write(phase: "idle")
         // Grid: click a preview, wait for the real window, come back.
         for _ in 0..<3 {
@@ -191,6 +216,10 @@ final class PerfBench {
                     try? await Task.sleep(for: .milliseconds(350))
                 }
             }
+            await load("stack") { try? await Task.sleep(for: .seconds(4)) }
+            #if SKYBRIDGE_DEVELOPER
+            await drag("stackDrag")
+            #endif
         }
         post(.back)
         await settle()
@@ -216,6 +245,135 @@ final class PerfBench {
             } else { count("closedApp.timeout") }
         }
         finish(error: nil)
+    }
+
+    // MARK: Dragging, enlarging, pictures and load
+
+    /// CPU and memory while `work` runs. The script adds WindowServer from the times noted.
+    private func load(_ name: String, _ work: () async -> Void) async {
+        let start = Self.now, cpu = Self.cpuSeconds()
+        await work()
+        let took = Self.now - start
+        record(name + ".cpuPercent", (Self.cpuSeconds() - cpu) / took / 1000 * 100)
+        spans[name] = [Date().timeIntervalSince1970 - took, Date().timeIntervalSince1970]
+        samples[name + ".memoryMB"] = [Self.footprint()]
+    }
+
+    /// From a change until the main thread has handed the next picture to macOS, and then
+    /// the longest waits between turns while it animates.
+    private func change(_ name: String, _ request: Request) async {
+        let start = Self.now
+        post(request)
+        await Self.frame()
+        record(name + ".firstFrame", Self.now - start)
+        lastTick = Self.now
+        gapName = name + ".gap"
+        try? await Task.sleep(for: .milliseconds(600))
+        gapName = nil
+    }
+
+    private func extras(store: WorkspaceStore, map: MapModel, targets: [Source], quick: Bool) async {
+        await settle()
+        // How old the picture on a card is, looked at 125 times a second.
+        let earlier = drawnFrames
+        try? await Task.sleep(for: .seconds(2))
+        let moving = targets.filter { source in (drawnFrames[source.id] ?? 0) - (earlier[source.id] ?? 0) >= 5 }
+        watchedAges = moving.map { source in ("card.pictureAge", { self.lastDrawn[source.id] }) }
+        samples["idle.movingWindows"] = [Double(moving.count)]
+        await load("grid") { try? await Task.sleep(for: .seconds(6)) }
+        watchedAges = []
+
+        // One watched part of a window that keeps changing.
+        if let source = moving.first {
+            let tiles = WatchTiles.shared
+            if await tiles.choose(on: source) == nil, let draft = tiles.draft {
+                draft.region = UnitRect(x: 0.02, y: 0.3, width: 0.6, height: 0.3)
+                tiles.commit()
+                try? await Task.sleep(for: .seconds(2))
+                if let tile = tiles.tiles.first, let picture = tiles.picture(of: tile) {
+                    var last: Date?, shown: CGImage?
+                    watchedAges = [("tile.pictureAge", {
+                        if picture.image !== shown { shown = picture.image; last = self.lastDrawn[source.id]; self.count("tile.pictures") }
+                        return last
+                    })]
+                    await load("watching") { try? await Task.sleep(for: .seconds(5)) }
+                    watchedAges = []
+                    tiles.remove(tile.id)
+                }
+            } else { count("tile.failed") }
+            try? await Task.sleep(for: .seconds(1))
+        }
+
+        await settle()
+        #if SKYBRIDGE_DEVELOPER
+        await load("gridDrag") { for _ in 0..<3 { await drag("gridDrag") } }
+        #endif
+        for target in targets.prefix(3) {
+            await change("enlarge", .enlarge(target.id))
+            await change("showAll", .enlarge(nil))
+        }
+        for _ in 0..<2 {
+            await change("allWindows", .shelf(true))
+            await change("allWindowsBack", .shelf(false))
+            await change("workspace", .work(targets.prefix(3).map(\.id)))
+            await change("workspaceBack", .work(nil))
+        }
+        samples["startup.memoryMB"] = [Self.footprint()]
+    }
+
+    #if SKYBRIDGE_DEVELOPER
+    /// Carries the first card over the others and back by handing mouse events to Skybridge's
+    /// own window. Nothing reaches any other app, and the real pointer does not move.
+    private func drag(_ name: String) async {
+        guard let window = DesktopSession.shared.window, let height = window.contentView?.bounds.height,
+              let first = list.cards.first, let last = list.cards.last, list.cards.count > 1 else { return count(name + ".noCards") }
+        let origin = list.frame.origin, grip = CGPoint(x: first.minX + min(90, first.width / 3), y: first.minY + 18)
+        func send(_ type: NSEvent.EventType, _ at: CGPoint, _ number: Int) {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: origin.x + at.x, y: height - origin.y - at.y), modifierFlags: [],
+                timestamp: Self.now, windowNumber: window.windowNumber, context: nil, eventNumber: number,
+                clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
+            window.sendEvent(event)
+        }
+        send(.leftMouseDown, grip, 1)
+        await Self.frame()
+        lastTick = Self.now
+        gapName = name + ".gap"
+        for step in 1...120 {
+            let part = CGFloat(step <= 60 ? step : 120 - step) / 60
+            let at = CGPoint(x: grip.x + (last.minX - first.minX) * part, y: grip.y + (last.minY - first.minY) * part)
+            let start = Self.now
+            send(.leftMouseDragged, at, step + 1)
+            await Self.frame()
+            record(name + ".moveToFrame", Self.now - start)
+            let left = 1.0 / 60 - (Self.now - start)
+            if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+        }
+        gapName = nil
+        send(.leftMouseUp, grip, 130)
+        try? await Task.sleep(for: .milliseconds(700))
+    }
+    #endif
+
+    /// Returns when the main thread is about to rest: what changed has been drawn and sent.
+    private static func frame() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max) { _, _ in
+                done.resume()
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        }
+    }
+
+    private static func footprint() -> Double {
+        var info = task_vm_info_data_t()
+        var size = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(size)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &size)
+            }
+        }
+        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
     }
 
     private func open(_ id: SourceID, binding: WindowBinding, stack: Bool, name: String) async {
@@ -255,6 +413,8 @@ final class PerfBench {
     private func tick() {
         let now = Self.now, gap = now - lastTick
         lastTick = now
+        if let gapName { record(gapName, gap) }
+        for age in watchedAges { if let at = age.shownAt() { record(age.name, Date().timeIntervalSince(at)) } }
         guard watchStalls else { return }
         record("idle.mainThreadGap", gap)
         if gap > 0.034 { count("idle.mainThreadStallsOver34ms") }
@@ -268,13 +428,13 @@ final class PerfBench {
 
     /// Written after every phase, so a run that stops early still says how far it got.
     private func write(phase: String, error: String? = nil) {
-        var report: [String: Any] = ["counts": counts, "phase": phase]
+        var report: [String: Any] = ["counts": counts, "phase": phase, "spans": spans]
         if let error { report["error"] = error }
         var metrics: [String: Any] = [:]
         for (name, values) in samples where !values.isEmpty {
             let sorted = values.sorted()
             func at(_ q: Double) -> Double { sorted[min(sorted.count - 1, Int(Double(sorted.count) * q))] }
-            metrics[name] = ["n": sorted.count, "min": sorted[0], "median": at(0.5), "p90": at(0.9),
+            metrics[name] = ["n": sorted.count, "min": sorted[0], "median": at(0.5), "p90": at(0.9), "p95": at(0.95),
                              "max": sorted[sorted.count - 1], "total": sorted.reduce(0, +)]
         }
         report["metricsMs"] = metrics

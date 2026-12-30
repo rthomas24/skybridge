@@ -69,14 +69,18 @@ private enum Fixtures {
         let app = NSApplication.shared
         let check = CommandLine.arguments.contains("--check")
         if !check { app.setActivationPolicy(.regular) }
-        let documents = [
+        var documents = [
             ("Signed plan", "Page 6 · §4 · Approved allocation of 240 seats"),
             ("Budget revision 3", "Row 18 · Revised allocation of 216 seats"),
             ("Launch — External", "Reference only · Leave unchanged"),
             ("Launch — Internal", "Draft · Review before replacing the allocation")
         ]
+        if let at = CommandLine.arguments.firstIndex(of: "--windows"), let count = CommandLine.arguments.dropFirst(at + 1).first.flatMap(Int.init), count > 4 {
+            // Live ones first, so that several of many are moving.
+            documents = (0..<(count - 4)).map { ("Board \($0 + 1)", "Fictional board that keeps changing") } + documents
+        }
         let windows = documents.enumerated().map { index, item in
-            let view = Fixture(title: item.0, detail: item.1, editable: index >= 2)
+            let view = Fixture(title: item.0, detail: item.1, editable: index >= documents.count - 2)
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.title = item.0
             window.isReleasedWhenClosed = false
