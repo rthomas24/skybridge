@@ -41,6 +41,10 @@ you go to another app. The table describes Skybridge with Accessibility allowed.
 - **Needs attention.** When an app has a question open, gets a new Dock badge or may
   have finished its work, a card appears at the top of the grid and its window gets a
   colored outline. Click the card to go there. It clears when the question is answered.
+- **Watch tiles** (new in 0.2.0). Keep one part of a window in sight, such as a price or a
+  progress bar. Press **Watch part** on a window in the grid and draw a box around it. It
+  becomes a small live tile at the top, which glows when that part changes. Click the
+  tile to open the real window.
 - **Split screen.** Hold a window or Chrome tab in the left bar and drag it onto the open
   app to work in both side by side, up to four at once. Drag one of them by its title
   bar to change places: the others move aside and it locks in when you let go. Press
@@ -110,6 +114,11 @@ you go to another app. The table describes Skybridge with Accessibility allowed.
   the windows it opens by itself: Skybridge cannot reopen a particular document, page or
   folder. Whether those come back is up to the app and to **Close windows when quitting an
   application** in System Settings → Desktop & Dock.
+- **Watch tiles** update up to twice a second and last until you quit Skybridge. If the
+  window changes size, the tile stops and asks you to choose the area again. The window
+  has to stay open: a browser tab in the background cannot be watched. Some apps stop
+  drawing while another app's window covers them, and the tile then says that it may be
+  paused. A watched window is captured at a higher resolution than the others.
 - **Arrange windows** needs Accessibility access. Equal layouts keep each window's
   size when the group fits. **Restore windows** returns sizes and positions, but
   not stacking order. Sheets, fixed sizes and ambiguous matches can prevent an
