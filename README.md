@@ -33,7 +33,7 @@ You need macOS 14 or later. So far it has been tested on Apple silicon with macO
 Draw a box around a number, a score or a progress bar. It becomes a small live tile above
 the grid that glows when it changes, and one click opens the window.
 
-![A box is drawn around one number in a window, it becomes a live Skybridge watch tile beside five others, and a click on the tile opens the window](Docs/media/watch-tiles.webp)
+![A box is drawn around a build's progress bar in Skybridge and it becomes a small live tile above the grid. A fare, a sales total and an inbox count join it, and each tile glows when it changes](Docs/media/watch-part.webp)
 
 ### Save windows as a workspace
 
@@ -171,8 +171,7 @@ This is a pilot. The [guide](Docs/GUIDE.md#status) says what still needs testing
 stand-ins made for the recording, with invented content, and are not the real apps. The
 desktop, menu bar, Dock and pointer around them are drawn for the demo too. The camera
 moves were added afterwards, and brief moments are cut out while windows settle into place.
-The watch tiles clip is a short film made from Skybridge's own screens and invented windows:
-the flying pieces, large tiles, sparks and speed are effects.
+The watch tiles clip was drawn from Skybridge's own screens instead of recorded.
 App names and icons belong to their owners, who have no connection to Skybridge and do not endorse it.
 
 Updates use [Sparkle](https://sparkle-project.org), whose license is included in the app.
