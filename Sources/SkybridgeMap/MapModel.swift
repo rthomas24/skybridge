@@ -96,6 +96,8 @@ public final class MapModel {
             }
         }
         WindowReconciler.apply(plan, to: store)
+        let behind = Set(windows.filter(\.isCovered).map(\.binding.windowID))
+        if covered != behind { covered = behind }
         storeChanged()
     }
 
@@ -104,6 +106,15 @@ public final class MapModel {
         relayout()
         refreshSuggestions()
         syncCapture()
+    }
+
+    /// Windows that another window hides completely, as of the last refresh.
+    private var covered: Set<UInt32> = []
+
+    /// Many apps stop drawing while another window hides theirs, so a picture that
+    /// keeps arriving can still be an old one.
+    public func isCovered(_ source: Source) -> Bool {
+        source.binding.map { covered.contains($0.windowID) } ?? false
     }
 
     // MARK: Layout
@@ -427,7 +438,7 @@ public final class MapModel {
         return SourceStateLine.make(
             for: source, policy: store.privacy, refusal: capture.refusal(for: source),
             freshness: freshness(for: source, now: now), sourcesHidden: store.sourcesHidden,
-            failure: failure)
+            covered: isCovered(source), failure: failure)
     }
 
     /// The window's own title, only when the policy allows it. Untrusted: display only.

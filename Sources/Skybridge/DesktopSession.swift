@@ -103,6 +103,11 @@ final class DesktopSession {
     var screenAway = false
     private var bars = GridBars()
 
+    /// Just short of solid, by less than one step of colour. A solid grid counts as covering
+    /// every window below it: macOS may then stop sending their pictures, and many apps, such as
+    /// Clock, stop drawing.
+    static let gridAlpha: CGFloat = 0.999
+
     func install(_ window: NSWindow) {
         guard self.window !== window else { return }
         self.window = window
@@ -114,6 +119,7 @@ final class DesktopSession {
         window.titlebarAppearsTransparent = true
         window.isOpaque = false
         window.backgroundColor = .clear
+        window.alphaValue = Self.gridAlpha
         window.isMovable = false
         window.isRestorable = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenNone]

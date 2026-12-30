@@ -274,4 +274,23 @@ import Testing
         #expect(WatchStyle.age(nil, now: now) == "No change yet")
         #expect(WatchStyle.age(now - 12, now: now) == "Changed 12 s ago")
     }
+
+    @Test func aCoveredWindowIsNotSaidToBeUnchanged() {
+        let now = Date()
+        #expect(WatchStyle.age(nil, now: now) == "No change yet")
+        #expect(WatchStyle.age(nil, now: now, covered: true) == "Covered, may be paused")
+        #expect(WatchStyle.age(now.addingTimeInterval(-30), now: now, covered: true) == "Covered, may be paused")
+        // It changed a moment ago, so its app is still drawing.
+        #expect(WatchStyle.age(now.addingTimeInterval(-3), now: now, covered: true) == "Changed 3 s ago")
+    }
+
+    /// macOS treats a window as covering those below it unless it is a little see-through.
+    @Test func theGridIsJustShortOfSolid() {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 10, height: 10), styleMask: .borderless,
+                              backing: .buffered, defer: true)
+        window.alphaValue = DesktopSession.gridAlpha
+        #expect(window.alphaValue < 1)
+        // Less than one step of an 8-bit colour, so nothing below can be seen.
+        #expect((1 - DesktopSession.gridAlpha) * 255 < 0.5)
+    }
 }

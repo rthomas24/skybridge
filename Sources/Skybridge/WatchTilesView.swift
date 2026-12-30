@@ -10,6 +10,8 @@ enum WatchStyle {
     static let enlargement: CGFloat = 3
     /// How long a change glows, in seconds.
     static let glow: TimeInterval = 1.6
+    /// A covered window that changed this recently is clearly still drawing.
+    static let quiet: TimeInterval = 5
 
     /// The size of the box in its own window, in points.
     static func natural(_ tile: WatchTile) -> CGSize {
@@ -30,7 +32,9 @@ enum WatchStyle {
         return CGSize(width: size.width * scale, height: size.height * scale)
     }
 
-    static func age(_ changedAt: Date?, now: Date) -> String {
+    /// `covered`: another window hides this one, so its app may have stopped drawing.
+    static func age(_ changedAt: Date?, now: Date, covered: Bool = false) -> String {
+        if covered, changedAt.map({ now.timeIntervalSince($0) > quiet }) ?? true { return "Covered, may be paused" }
         guard let changedAt else { return "No change yet" }
         let age = now.timeIntervalSince(changedAt)
         return age < 2 ? "Changed just now" : "Changed \(SourceStateLine.ageText(age)) ago"
@@ -127,7 +131,7 @@ private struct WatchTileView: View {
 
     private func caption(_ state: WatchState) -> String {
         switch state {
-        case .live: WatchStyle.age(tiles.picture(of: tile)?.changedAt, now: tiles.now())
+        case .live: WatchStyle.age(tiles.picture(of: tile)?.changedAt, now: tiles.now(), covered: tiles.isCovered(tile))
         case .paused: "Paused · older picture"
         case .starting: "Starting…"
         case .resized: "Not live"

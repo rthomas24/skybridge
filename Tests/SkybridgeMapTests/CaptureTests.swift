@@ -485,6 +485,29 @@ import Testing
                binding: WindowBinding(processID: 1, windowID: 1))
     }
 
+    @Test @MainActor func aHiddenWindowIsNotCalledLive() async {
+        let h = Harness()
+        func window(_ id: UInt32, covered: Bool) -> DiscoveredWindow {
+            DiscoveredWindow(binding: WindowBinding(processID: 1, windowID: id), appName: "Clock", bundleID: "com.example.clock",
+                             isOnScreen: true, isCovered: covered)
+        }
+        h.model.applyDiscovered([window(1, covered: true), window(2, covered: false)])
+        #expect(h.store.sources.map(h.model.isCovered) == [true, false])
+        h.model.applyDiscovered([window(1, covered: false), window(2, covered: false)])
+        #expect(!h.store.sources.contains(where: h.model.isCovered))
+
+        var source = h.store.sources[0]
+        source.pixelConsent = .pixelsAllowed
+        func line(_ covered: Bool, _ freshness: FrameFreshness) -> String {
+            SourceStateLine.make(for: source, policy: PrivacyPolicy(), refusal: nil, freshness: freshness,
+                                 sourcesHidden: false, covered: covered).text
+        }
+        #expect(line(false, .live) == "On screen · live picture")
+        #expect(line(true, .live) == "Behind another window · may be paused")
+        #expect(line(true, .unchanged(age: 9)) == "Behind another window · may be paused")
+        #expect(line(true, .paused(age: 9)).contains("paused"))
+    }
+
     @Test func freshness() {
         #expect(rule.evaluate(frameAt: nil, lastSignalAt: nil, availability: .available, now: t0) == .noPicture)
         #expect(rule.evaluate(frameAt: t0, lastSignalAt: t0, availability: .available,

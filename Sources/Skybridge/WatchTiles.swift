@@ -213,6 +213,11 @@ final class WatchTiles: EphemeralImageHolding {
         return map.freshness(for: source, now: Date()).isPaused ? .paused(image) : .live(image)
     }
 
+    func isCovered(_ tile: WatchTile) -> Bool {
+        guard let map, let source = store?.source(tile.sourceID) else { return false }
+        return map.isCovered(source)
+    }
+
     static func sameSize(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1 }
 
     /// A stream that started before a resize puts the window into a picture of the old

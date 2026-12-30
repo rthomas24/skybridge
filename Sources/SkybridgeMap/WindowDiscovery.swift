@@ -43,7 +43,7 @@ public struct RawWindowInfo: Hashable, Sendable {
     }
 }
 
-/// Where the raw window list comes from. The real one asks Quartz; tests supply values.
+/// Where the raw window list comes from: windows on screen first, from front to back. The real one asks Quartz; tests supply values.
 public protocol WindowListProviding: Sendable {
     func windowList() -> [RawWindowInfo]
 }
@@ -84,6 +84,7 @@ public struct WindowFilter: Sendable {
     /// the front-to-back order of the moment. Titles are wrapped as untrusted text here and
     /// never leave that wrapper.
     public func discoveredWindows(from list: [RawWindowInfo]) -> [DiscoveredWindow] {
+        let covered = WindowFilter.covered(in: list)
         var seen = Set<UInt32>()
         return list
             .filter(accepts)
@@ -100,8 +101,22 @@ public struct WindowFilter: Sendable {
                     title: info.title.flatMap { $0.isEmpty ? nil : UntrustedText($0) },
                     isOnScreen: info.isOnScreen,
                     // The public window list does not say whether a window is minimised.
-                    isMinimized: nil)
+                    isMinimized: nil,
+                    isCovered: covered.contains(info.windowID))
             }
+    }
+
+    /// Windows that one solid window further front hides completely. The list runs from front
+    /// to back. Several windows that hide one only together are not noticed.
+    static func covered(in list: [RawWindowInfo]) -> Set<UInt32> {
+        var front: [RawWindowInfo] = [], covered = Set<UInt32>()
+        for window in list where window.isOnScreen && window.layer == 0 {
+            if front.contains(where: { $0.bounds.contains(window.bounds) }) {
+                covered.insert(window.windowID)
+            }
+            if window.alpha >= 1 { front.append(window) }
+        }
+        return covered
     }
 }
 
@@ -116,8 +131,16 @@ public struct QuartzWindowListProvider: WindowListProviding {
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID)
             as? [[String: Any]] else { return [] }
 
+        // The full list has no useful order. Only the list of windows on screen runs from
+        // front to back.
+        let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let places = Dictionary(onScreen.enumerated().compactMap { place, entry in
+            (entry[kCGWindowNumber as String] as? NSNumber).map { ($0.uint32Value, place) }
+        }, uniquingKeysWith: min)
+
         var apps: [Int32: (name: String?, bundleID: String?, regular: Bool)] = [:]
-        return list.compactMap { entry -> RawWindowInfo? in
+        let windows = list.compactMap { entry -> RawWindowInfo? in
             guard let windowID = (entry[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   let pid = (entry[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
             else { return nil }
@@ -149,6 +172,7 @@ public struct QuartzWindowListProvider: WindowListProviding {
                 bundleID: app.bundleID, isRegularApp: app.regular,
                 displayID: isOnScreen ? QuartzWindowListProvider.display(containing: bounds) : nil)
         }
+        return windows.sorted { places[$0.windowID, default: .max] < places[$1.windowID, default: .max] }
     }
 
     private static func display(containing bounds: CGRect) -> UInt32? {

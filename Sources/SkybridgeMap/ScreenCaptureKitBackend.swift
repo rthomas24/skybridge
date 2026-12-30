@@ -201,7 +201,10 @@ final class ScreenCaptureKitBackend: NSObject, CaptureBackend {
             for: filter, window: windowSize(of: target.binding.windowID), fitting: settings.maxPixelSize)
         configuration.minimumFrameInterval = CMTime(
             value: 1, timescale: CMTimeScale(settings.framesPerSecond))
-        configuration.queueDepth = 3
+        // macOS draws every picture into one of these buffers and cannot reuse one while its
+        // picture is still held: by the cache, on screen, waiting or being cropped. With all
+        // of them held the stream stops for good.
+        configuration.queueDepth = 5
 
         let output = StreamOutput(onEvent: onEvent)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: output)

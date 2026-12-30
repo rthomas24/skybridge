@@ -80,9 +80,10 @@ public struct SourceStateLine: Hashable, Sendable {
     ///   - refusal: Why capture is not running for this source, if it is not.
     ///   - freshness: The state of the held picture. Pass `.noPicture` when none is drawn.
     ///   - sourcesHidden: True after "hide sources".
+    ///   - covered: True when another window hides this one completely.
     public static func make(
         for source: Source, policy: PrivacyPolicy, refusal: CaptureRefusal?,
-        freshness: FrameFreshness, sourcesHidden: Bool, failure: String? = nil
+        freshness: FrameFreshness, sourcesHidden: Bool, covered: Bool = false, failure: String? = nil
     ) -> SourceStateLine {
         if policy.isExcluded(source) {
             return SourceStateLine(text: "Excluded · name only, never captured", symbolName: "nosign")
@@ -119,6 +120,8 @@ public struct SourceStateLine: Hashable, Sendable {
             return SourceStateLine(text: "\(window) · pictures hidden", symbolName: symbol)
         }
         switch freshness {
+        case .live where covered, .unchanged where covered:
+            return SourceStateLine(text: "Behind another window · may be paused", symbolName: symbol)
         case .live:
             return SourceStateLine(text: "\(window) · live picture", symbolName: symbol)
         case .unchanged(let age):

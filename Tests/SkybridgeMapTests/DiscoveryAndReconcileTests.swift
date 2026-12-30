@@ -7,6 +7,18 @@ import Testing
 @Suite struct WindowFilterTests {
     let filter = WindowFilter(ownProcessID: 999)
 
+    @Test func onlyASolidWindowFurtherFrontCovers() {
+        func info(_ id: UInt32, _ frame: CGRect, alpha: Double = 1, on: Bool = true) -> RawWindowInfo {
+            RawWindowInfo(windowID: id, processID: Int32(id), bounds: frame, alpha: alpha, isOnScreen: on)
+        }
+        let small = CGRect(x: 100, y: 100, width: 300, height: 200), large = CGRect(x: 0, y: 0, width: 900, height: 700)
+        #expect(WindowFilter.covered(in: [info(1, large), info(2, small)]) == [2])
+        #expect(WindowFilter.covered(in: [info(2, small), info(1, large)]).isEmpty)
+        #expect(WindowFilter.covered(in: [info(1, large.offsetBy(dx: 150, dy: 0)), info(2, small)]).isEmpty)
+        #expect(WindowFilter.covered(in: [info(1, large, alpha: 0.999), info(2, small)]).isEmpty)
+        #expect(WindowFilter.covered(in: [info(1, large, on: false), info(2, small)]).isEmpty)
+    }
+
     @Test func keepsOrdinaryWindowsOfRegularApps() {
         let kept = filter.discoveredWindows(from: [
             RawWindowInfo(windowID: 7, processID: 10, title: "Budget", appName: "Numbers",

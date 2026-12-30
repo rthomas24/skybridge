@@ -160,10 +160,13 @@ public struct DiscoveredWindow: Hashable, Sendable {
     /// Nil when the system does not say.
     public var isOnScreen: Bool?
     public var isMinimized: Bool?
+    /// Another window hides this one completely.
+    public var isCovered: Bool
 
     public init(
         binding: WindowBinding, appName: String, bundleID: String? = nil,
-        title: UntrustedText? = nil, isOnScreen: Bool? = nil, isMinimized: Bool? = nil
+        title: UntrustedText? = nil, isOnScreen: Bool? = nil, isMinimized: Bool? = nil,
+        isCovered: Bool = false
     ) {
         self.binding = binding
         self.appName = appName
@@ -171,6 +174,7 @@ public struct DiscoveredWindow: Hashable, Sendable {
         self.title = title
         self.isOnScreen = isOnScreen
         self.isMinimized = isMinimized
+        self.isCovered = isCovered
     }
 }
 
