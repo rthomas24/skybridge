@@ -57,10 +57,16 @@ Every open Chrome tab is listed by name. One click opens the right one.
 ### Work in split screen with up to four windows
 
 With a window open in Skybridge, drag another one, or a Chrome tab, from the left bar onto
-it. Up to four fit side by side. Drag one by its title bar to change places, and save them
-as a workspace if you like.
+it. Up to four fit side by side. Drag the edge between two windows to make one bigger and
+the other smaller, or drag one by its title bar to change places. Save them as a workspace
+if you like.
 
 ![Windows are dragged into a Mac split screen until four share it, then one is moved by its title bar](Docs/media/split.webp)
+
+### Watch one part of a window
+
+Keep a price, a build result or a progress bar in sight. Mark that part of a window and it
+becomes a small live tile above the grid, which glows when it changes.
 
 **Also in Skybridge:** alerts when an app needs you, four color schemes, and an option to
 open by itself when you start talking to Skydive. The [guide](Docs/GUIDE.md) covers
