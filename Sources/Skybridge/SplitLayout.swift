@@ -2,11 +2,14 @@ import CoreGraphics
 import SkybridgeCore
 
 /// Up to four windows side by side on the stage. The stage is two by two, and every window
-/// has all of it, one half or one quarter, so the windows always fill it without a gap.
+/// has all of it, one half or one quarter, so the windows always fill it without a gap. The
+/// line between left and right and the one between top and bottom can be moved.
 /// Pure, so every arrangement can be tested.
 struct SplitLayout: Equatable {
     static let most = 4
     static let gap: CGFloat = 10
+    /// No side of a line is made narrower or lower than this. Most apps stop well before.
+    static let smallest: CGFloat = 200
 
     /// Quarters of the stage.
     struct Cells: OptionSet, Hashable {
@@ -29,6 +32,9 @@ struct SplitLayout: Equatable {
     }
 
     private(set) var panes: [Pane] = []
+    /// Where the two lines are, as a part of the stage: from the left, and from the top.
+    private(set) var across: CGFloat = 0.5
+    private(set) var down: CGFloat = 0.5
 
     init() {}
     init(_ window: WindowBinding) { panes = [Pane(window: window, cells: .all)] }
@@ -57,6 +63,51 @@ struct SplitLayout: Equatable {
                 next.panes[index].cells.formUnion(sideways ? next.panes[index].cells.across : next.panes[index].cells.over)
             }
         }
+        return next.keepingLines(of: self)
+    }
+
+    /// Has no line between left and right, or between top and bottom, when a window alone has
+    /// that whole side of the stage.
+    private var splitsAcross: Bool { panes.contains { $0.cells.isDisjoint(with: .left) || $0.cells.isDisjoint(with: .right) } }
+    private var splitsDown: Bool { panes.contains { $0.cells.isDisjoint(with: .top) || $0.cells.isDisjoint(with: .bottom) } }
+
+    /// A line that was there stays where the person put it. A new one starts in the middle.
+    private func keepingLines(of old: SplitLayout) -> SplitLayout {
+        var next = self
+        next.across = splitsAcross && old.splitsAcross ? old.across : 0.5
+        next.down = splitsDown && old.splitsDown ? old.down : 0.5
+        return next
+    }
+
+    /// The person pulls an edge of a window from where it was in `rest` to where it is in
+    /// `frame`. A line at that edge goes along, so its neighbors take or give the room. Edges
+    /// at the side of the stage have no neighbor and change nothing.
+    func stretching(_ window: WindowBinding, from rest: CGRect, to frame: CGRect, in stage: CGRect,
+                    least: [WindowBinding: CGSize] = [:]) -> SplitLayout {
+        guard let cells = panes.first(where: { $0.window == window })?.cells else { return self }
+        let line = lines(in: stage, least: least)
+        var next = self
+        func pull(_ low: Bool, _ high: Bool, _ start: CGFloat, _ total: CGFloat, _ first: CGFloat, _ last: CGFloat) -> CGFloat? {
+            // The window is before the line, after it, or on both sides of it.
+            guard low != high, total > 0 else { return nil }
+            let move = low ? last : first
+            guard abs(move) > 1 else { return nil }
+            let edge = min(Self.smallest, total / 2)
+            return min(max(start + move, edge), total - edge) / total
+        }
+        if let x = pull(!cells.isDisjoint(with: .left), !cells.isDisjoint(with: .right), line.x, stage.width - Self.gap,
+                        frame.minX - rest.minX, frame.maxX - rest.maxX) { next.across = x }
+        if let y = pull(!cells.isDisjoint(with: .top), !cells.isDisjoint(with: .bottom), line.y, stage.height - Self.gap,
+                        frame.minY - rest.minY, frame.maxY - rest.maxY) { next.down = y }
+        return next
+    }
+
+    /// With the lines where they really are, after a window would not get as small as asked.
+    func settled(in stage: CGRect, least: [WindowBinding: CGSize]) -> SplitLayout {
+        let line = lines(in: stage, least: least)
+        var next = self
+        if splitsAcross { next.across = line.x / max(1, stage.width - Self.gap) }
+        if splitsDown { next.down = line.y / max(1, stage.height - Self.gap) }
         return next
     }
 
@@ -64,7 +115,8 @@ struct SplitLayout: Equatable {
     func dropping(_ window: WindowBinding, at point: CGPoint, in stage: CGRect,
                   least: [WindowBinding: CGSize] = [:]) -> SplitDrop? {
         func done(_ layout: SplitLayout, replaces: WindowBinding? = nil) -> SplitDrop? {
-            layout.frames(in: stage, least: least)[window].map { SplitDrop(layout: layout, region: $0, replaces: replaces) }
+            let layout = layout.keepingLines(of: self)
+            return layout.frames(in: stage, least: least)[window].map { SplitDrop(layout: layout, region: $0, replaces: replaces) }
         }
         if panes.isEmpty { return done(SplitLayout(window)) }
         if count == Self.most {
@@ -161,18 +213,25 @@ struct SplitLayout: Equatable {
                         in: stage, least: least)
     }
 
-    /// Where each window goes. `least` is the smallest size each is known to accept: the
-    /// line between the windows moves over for it as long as the others have the room.
-    func frames(in stage: CGRect, least: [WindowBinding: CGSize] = [:]) -> [WindowBinding: CGRect] {
+    /// The width left of one line and the height above the other. `least` is the smallest size
+    /// each window is known to accept: a line moves over for it as long as the others have
+    /// the room.
+    private func lines(in stage: CGRect, least: [WindowBinding: CGSize]) -> CGPoint {
         func need(_ side: Cells, _ size: KeyPath<CGSize, CGFloat>) -> CGFloat {
             panes.filter { $0.cells.isSubset(of: side) }.compactMap { least[$0.window]?[keyPath: size] }.max() ?? 0
         }
-        func divide(_ total: CGFloat, _ first: CGFloat, _ second: CGFloat) -> CGFloat {
+        func divide(_ total: CGFloat, _ part: CGFloat, _ first: CGFloat, _ second: CGFloat) -> CGFloat {
             guard first + second <= total else { return (total / 2).rounded(.down) }
-            return min(max(total / 2, first), total - second).rounded(.down)
+            // A whole number of points that was stored as a part comes back the same.
+            return (min(max(total * part, first), total - second) + 0.001).rounded(.down)
         }
-        let left = divide(stage.width - Self.gap, need(.left, \.width), need(.right, \.width))
-        let top = divide(stage.height - Self.gap, need(.top, \.height), need(.bottom, \.height))
+        return CGPoint(x: divide(stage.width - Self.gap, across, need(.left, \.width), need(.right, \.width)),
+                       y: divide(stage.height - Self.gap, down, need(.top, \.height), need(.bottom, \.height)))
+    }
+
+    /// Where each window goes.
+    func frames(in stage: CGRect, least: [WindowBinding: CGSize] = [:]) -> [WindowBinding: CGRect] {
+        let line = lines(in: stage, least: least), left = line.x, top = line.y
         return Dictionary(panes.map { pane in
             let x = pane.cells.isDisjoint(with: .left) ? stage.minX + left + Self.gap : stage.minX
             let y = pane.cells.isDisjoint(with: .top) ? stage.minY + top + Self.gap : stage.minY

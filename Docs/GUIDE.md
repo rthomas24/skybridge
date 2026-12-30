@@ -47,7 +47,8 @@ you go to another app. The table describes Skybridge with Accessibility allowed.
   tile to open the real window.
 - **Split screen.** Hold a window or Chrome tab in the left bar and drag it onto the open
   app to work in both side by side, up to four at once. Drag one of them by its title
-  bar to change places: the others move aside and it locks in when you let go. Press
+  bar to change places: the others move aside and it locks in when you let go. Drag the
+  edge between two windows to make one larger and the other smaller. Press
   **Save as workspace** to keep them together. The **×** on a card takes it out. Needs Accessibility.
 - **Compare and arrange.** Enlarge one preview, hold and drag a card anywhere in the
   grid while the others make room, or use **Focus left**, **Rotate** and **Equal
@@ -119,6 +120,10 @@ you go to another app. The table describes Skybridge with Accessibility allowed.
   has to stay open: a browser tab in the background cannot be watched. Some apps stop
   drawing while another app's window covers them, and the tile then says that it may be
   paused. A watched window is captured at a higher resolution than the others.
+- **Split screen** has one line between left and right and one between top and bottom.
+  Dragging an edge moves the line for every window beside it, so with four windows both
+  rows change together. It stops where an app will not get smaller. The sizes last until
+  you go back to the grid, and a saved workspace remembers the windows but not their sizes.
 - **Arrange windows** needs Accessibility access. Equal layouts keep each window's
   size when the group fits. **Restore windows** returns sizes and positions, but
   not stacking order. Sheets, fixed sizes and ambiguous matches can prevent an

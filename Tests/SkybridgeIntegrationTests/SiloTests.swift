@@ -512,6 +512,156 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         }
     }
 
+    /// Pulls an edge of a window, as the person does: only that window changes by itself.
+    private enum Edge { case left, right, top, bottom, corner }
+    private func stretch(_ desktop: FakeDesktop, _ silo: Silo, _ window: FakeDesktop.Window, _ edge: Edge, by amount: CGFloat,
+                         steps: Int = 10, each: () -> Void = {}) {
+        let from = window.rect
+        desktop.pointerIsDown = true
+        for step in 1...steps {
+            let part = amount * CGFloat(step) / CGFloat(steps)
+            switch edge {
+            case .left: window.rect = CGRect(x: from.minX + part, y: from.minY, width: from.width - part, height: from.height)
+            case .right: window.rect.size.width = from.width + part
+            case .top: window.rect = CGRect(x: from.minX, y: from.minY + part, width: from.width, height: from.height - part)
+            case .bottom: window.rect.size.height = from.height + part
+            case .corner: window.rect.size = CGSize(width: from.width + part, height: from.height + part)
+            }
+            let now = window.rect
+            desktop.pointer = switch edge {
+            case .left: CGPoint(x: now.minX, y: now.midY)
+            case .right: CGPoint(x: now.maxX, y: now.midY)
+            case .top: CGPoint(x: now.midX, y: now.minY)
+            case .bottom: CGPoint(x: now.midX, y: now.maxY)
+            case .corner: CGPoint(x: now.maxX, y: now.maxY)
+            }
+            silo.check()
+            // Never taken out of the person's hand.
+            #expect(window.rect == now)
+            each()
+        }
+    }
+
+    /// Ryan's report: the right window grew over the left one, which kept its size, and
+    /// everything went back on release.
+    @Test func pullingTheLineBetweenTwoWindowsMakesOneLargerAndTheOtherSmaller() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11), b = desktop.add(2, 21)
+        let (silo, sources) = start(desktop, [a, b])
+        drop(silo, sources[1], 0.9, 0.5)
+        let left = a.rect, right = b.rect, order = desktop.order
+        var widths: [CGFloat] = []
+        stretch(desktop, silo, b, .left, by: -300) { widths.append(a.rect.width) }
+        // The neighbor follows during the drag, not only at the end.
+        #expect(Set(widths).count > 5 && a.rect.width == left.width - 300 && b.rect.minX - a.rect.maxX == SplitLayout.gap)
+        letGo(desktop, silo)
+        #expect(a.rect.width == left.width - 300 && b.rect.width == right.width + 300)
+        expectLocked(silo, [a, b])
+        let kept = frames([a, b])
+        for _ in 0..<30 { silo.check() }
+        #expect(frames([a, b]) == kept && desktop.order == order)
+        // The same line, from the other window, and back.
+        stretch(desktop, silo, a, .right, by: 300)
+        letGo(desktop, silo)
+        #expect(frames([a, b]) == [left, right])
+        #expect(silo.end() == nil && a.rect.width == 600 && b.rect.width == 600)
+    }
+
+    @Test func aLineMovesEveryWindowBesideItAndACornerMovesBoth() {
+        let desktop = FakeDesktop()
+        let (silo, all, _) = four(desktop)
+        let windows = Array(all.prefix(4)), before = frames(windows)
+        // Reading order: 0 and 1 above, 3 and 2 below.
+        stretch(desktop, silo, windows[0], .right, by: 160)
+        letGo(desktop, silo)
+        #expect(zip(windows, before).map { $0.rect.width - $1.width } == [160, -160, -160, 160])
+        stretch(desktop, silo, windows[2], .top, by: -120)
+        letGo(desktop, silo)
+        #expect(zip(windows, before).map { $0.rect.height - $1.height } == [-120, -120, 120, 120])
+        stretch(desktop, silo, windows[0], .corner, by: 60)
+        letGo(desktop, silo)
+        #expect(windows[0].rect.width == before[0].width + 220 && windows[0].rect.height == before[0].height - 60)
+        expectLocked(silo, windows)
+        // Three windows: one tall, two beside it.
+        silo.takeOut(windows[3].binding); silo.check()
+        let tall = windows[0].rect
+        stretch(desktop, silo, windows[1], .left, by: -100)
+        letGo(desktop, silo)
+        #expect(windows[0].rect.width == tall.width - 100 && windows[1].rect.width == windows[2].rect.width)
+        expectLocked(silo, Array(windows.prefix(3)))
+    }
+
+    @Test func theLineStopsAtTheSmallestSizeAnAppAccepts() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11), b = desktop.add(2, 21)
+        a.minimum = CGSize(width: 500, height: 300)
+        let (silo, sources) = start(desktop, [a, b])
+        drop(silo, sources[1], 0.9, 0.5)
+        stretch(desktop, silo, b, .left, by: -400)
+        letGo(desktop, silo)
+        #expect(a.rect.width == 500 && b.rect.minX == a.rect.maxX + SplitLayout.gap)
+        expectLocked(silo, [a, b])
+        // It is not remembered as a wish for less: from here the line moves right away.
+        stretch(desktop, silo, b, .left, by: 100)
+        letGo(desktop, silo)
+        #expect(a.rect.width == 600)
+        expectLocked(silo, [a, b])
+    }
+
+    /// Before, one late answer made Skybridge think that the app could not get smaller.
+    @Test func anAppThatWasOnceLateIsNotTakenForOneThatCannotShrink() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11), b = desktop.add(2, 21)
+        let (silo, sources) = start(desktop, [a, b])
+        drop(silo, sources[1], 0.9, 0.5)
+        var step = 0
+        stretch(desktop, silo, b, .left, by: -300) { step += 1; a.stuck = step == 3 || step == 4 || step == 9 }
+        a.stuck = false
+        letGo(desktop, silo)
+        #expect(a.rect.width == 395)
+        expectLocked(silo, [a, b])
+    }
+
+    @Test func theLineIsStillThereAfterAnotherWindowWasOpen() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11), b = desktop.add(2, 21), c = desktop.add(3, 31)
+        let (silo, sources) = start(desktop, [a, b, c])
+        drop(silo, sources[1], 0.9, 0.5)
+        stretch(desktop, silo, b, .left, by: -200)
+        letGo(desktop, silo)
+        let kept = frames([a, b])
+        silo.select(sources[2]); silo.check()
+        silo.select(sources[0]); for _ in 0..<3 { silo.check() }
+        #expect(silo.showsSplit && frames([a, b]) == kept)
+        // Changing places by the title bar still works.
+        pull(desktop, silo, b, to: a.rect.minX, a.rect.minY + 5)
+        letGo(desktop, silo)
+        #expect(b.rect.minX == stage.minX && silo.split.windows == [b.binding, a.binding])
+        expectLocked(silo, [a, b])
+    }
+
+    /// An outer edge has no neighbor, and a size that an app or macOS chose is not a drag.
+    @Test func onlyAnEdgeInThePersonsHandMovesALine() {
+        let desktop = FakeDesktop()
+        let (silo, all, _) = four(desktop)
+        let windows = Array(all.prefix(4)), before = frames(windows)
+        stretch(desktop, silo, windows[0], .left, by: 150)
+        letGo(desktop, silo)
+        #expect(frames(windows) == before)
+        // By itself, with the pointer up.
+        windows[0].rect.size.width += 200
+        for _ in 0..<4 { silo.check() }
+        #expect(frames(windows) == before)
+        // The zoom button, or a double click on the title bar.
+        desktop.pointerIsDown = true
+        desktop.pointer = CGPoint(x: before[0].minX + 60, y: before[0].minY + 10)
+        silo.check()
+        windows[0].rect = stage
+        silo.check(); silo.check()
+        letGo(desktop, silo)
+        #expect(frames(windows) == before)
+    }
+
     @Test func aQuickDragAndAResizeInASplitLockInToo() {
         let desktop = FakeDesktop()
         let (silo, all, _) = four(desktop)
@@ -520,14 +670,15 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         windows[1].rect.origin.x -= 300
         for _ in 0..<4 { silo.check() }
         #expect(frames(windows) == before)
-        // Pulled larger by an edge, over its neighbor.
+        // An edge pulled before Skybridge saw it on its way.
         desktop.pointerIsDown = true
         desktop.pointer = CGPoint(x: windows[0].rect.maxX, y: windows[0].rect.midY)
-        windows[0].rect.size.width += 200
         silo.check()
-        #expect(windows[0].rect.width > before[0].width)
+        windows[0].rect.size.width += 200
+        desktop.pointer?.x += 200
         letGo(desktop, silo)
-        #expect(frames(windows) == before)
+        #expect(zip(windows, before).map { $0.rect.width - $1.width } == [200, -200, -200, 200])
+        expectLocked(silo, windows)
     }
 
     @Test func aWindowAloneReturnsToItsPlaceButKeepsTheSizeItWasGiven() {
@@ -833,4 +984,88 @@ struct SiloLiveTests {
         let after = try sources.map { try system.resolve($0, avoiding: []).frame }
         #expect(before == after)
     }
+}
+
+/// macOS, but with a pointer that the test moves: Skybridge never moves the real one.
+@MainActor private final class LiveDesktopWithTestPointer: SiloSystem {
+    let live = LiveSiloSystem()
+    var pointerIsDown = false
+    var pointer: CGPoint?
+    var isTrusted: Bool { live.isTrusted }
+    var frontPID: Int32? { live.frontPID }
+    func rows() -> [SiloRow] { live.rows() }
+    func resolve(_ source: Source, avoiding: [any SiloHandle]) throws -> any SiloHandle { try live.resolve(source, avoiding: avoiding) }
+}
+
+/// Real windows of two apps, run by hand with SKYBRIDGE_LIVE_SPLIT=<pid>,<pid>. The first
+/// app's window should refuse to get narrower than some 400 or 500 points. It takes over the display for
+/// a few seconds. The windows are resized through Accessibility, not with the mouse.
+@MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["SKYBRIDGE_LIVE_SPLIT"] != nil))
+struct SplitLiveTests {
+    @Test func realWindowsShareTheLineBetweenThem() async throws {
+        let pids = ProcessInfo.processInfo.environment["SKYBRIDGE_LIVE_SPLIT"]!.split(separator: ",").compactMap { Int32($0) }
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let system = LiveDesktopWithTestPointer()
+        let sources = try pids.map { pid in
+            var source = Source(callsign: Callsign("SF")!, alias: "Fixture", kind: .window, appName: "Fixture \(pid)",
+                                bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
+            source.binding = try #require(system.rows().first { $0.binding.processID == pid }).binding
+            return source
+        }
+        let handles = try sources.map { try system.resolve($0, avoiding: []) }, before = handles.map(\.frame)
+        let silo = Silo(system: system)
+        let panels = SiloPanels(silo: silo) { Text("Switcher").frame(maxWidth: .infinity, maxHeight: .infinity) }
+        let screen = try #require(NSScreen.main)
+        try silo.enter(sources[0], on: screen, visible: screen.visibleFrame, surface: panels, members: { sources })
+        defer { silo.end() }
+        try await Task.sleep(for: .milliseconds(600))
+        silo.add(sources[1])
+        try await Task.sleep(for: .milliseconds(1500))
+        let left = try #require(handles[0].frame), right = try #require(handles[1].frame)
+        #expect(silo.showsSplit && right.minX - left.maxX == SplitLayout.gap)
+
+        var slowest = Duration.zero
+        /// Pulls the left edge of the right window to `x`.
+        func pull(to x: CGFloat) async throws {
+            let from = try #require(handles[1].frame)
+            system.pointer = CGPoint(x: from.minX, y: from.midY)
+            system.pointerIsDown = true
+            try await Task.sleep(for: .milliseconds(250))
+            for step in 1...25 {
+                let edge = (from.minX + (x - from.minX) * CGFloat(step) / 25).rounded()
+                handles[1].place(CGRect(x: edge, y: from.minY, width: from.maxX - edge, height: from.height))
+                system.pointer = CGPoint(x: edge, y: from.midY)
+                slowest = max(slowest, ContinuousClock().measure { silo.check() })
+                try await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        func rest() async throws -> (CGRect, CGRect) {
+            system.pointerIsDown = false
+            try await Task.sleep(for: .milliseconds(1500))
+            return (try #require(handles[0].frame), try #require(handles[1].frame))
+        }
+        // Left: the neighbor gives the room, already during the drag.
+        try await pull(to: right.minX - 200)
+        let during = try #require(handles[0].frame)
+        #expect(abs(during.width - (left.width - 200)) <= 20)
+        var now = try await rest()
+        print("LIVE start", left, right, "\nLIVE during", during, "\nLIVE after -200", now, "slowest look", slowest)
+        #expect(abs(now.0.width - (left.width - 200)) <= 1 && abs(now.1.width - (right.width + 200)) <= 1)
+        #expect(now.1.minX - now.0.maxX == SplitLayout.gap)
+        // Past the smallest size of the left one.
+        slowest = .zero
+        try await pull(to: stage(left, right).minX + 250)
+        now = try await rest()
+        print("LIVE past the limit", now, "slowest look", slowest)
+        #expect(now.0.width >= 300 && now.0.width < left.width - 250 && now.1.minX - now.0.maxX == SplitLayout.gap)
+        // And back the other way.
+        try await pull(to: right.minX + 150)
+        now = try await rest()
+        print("LIVE after +150", now)
+        #expect(abs(now.0.width - (left.width + 150)) <= 1 && now.1.minX - now.0.maxX == SplitLayout.gap)
+        #expect(silo.end() == nil)
+        #expect(handles.map(\.frame) == before)
+    }
+    private func stage(_ left: CGRect, _ right: CGRect) -> CGRect { left.union(right) }
 }

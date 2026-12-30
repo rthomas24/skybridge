@@ -102,4 +102,64 @@ import Testing
         let both = layout.frames(in: stage, least: [window(1): CGSize(width: 800, height: 0), window(2): CGSize(width: 800, height: 0)])
         #expect(both[window(1)]?.width == 695 && both[window(2)]?.width == 695)
     }
+
+    // MARK: Moving the lines
+
+    /// Two, three and four windows, each with every edge pulled every way.
+    @Test func pullingAnEdgeMovesTheLineForEveryWindowBesideIt() {
+        var layouts = [SplitLayout(window(1))], seen = Set<[SplitLayout.Cells]>()
+        for id in 2...4 as ClosedRange<UInt32> {
+            layouts += layouts.filter { $0.count == id - 1 }.flatMap { layout in points.compactMap { layout.dropping(window(id), at: $0, in: stage)?.layout } }
+                .filter { seen.insert($0.panes.map(\.cells)).inserted }
+        }
+        for layout in layouts {
+            let before = layout.frames(in: stage)
+            for pane in layout.panes {
+                let rest = before[pane.window]!
+                for (dx, dy, dw, dh) in [(-150.0, 0.0, 150.0, 0.0), (0, 0, 150, 0), (0, -90, 0, 90), (0, 0, 0, 90), (120, 0, -120, 0), (0, 0, -120, -90), (0, 0, 150, 90), (0, 0, 5000, 5000), (0, 0, -5000, 0)] {
+                    let pulled = CGRect(x: rest.minX + dx, y: rest.minY + dy, width: rest.width + dw, height: rest.height + dh)
+                    let next = layout.stretching(pane.window, from: rest, to: pulled, in: stage)
+                    let after = next.frames(in: stage)
+                    // The same places, only other sizes, and still full with the same gap.
+                    #expect(next.panes == layout.panes)
+                    #expect(after.values.allSatisfy { stage.contains($0) && $0.width >= SplitLayout.smallest && $0.height >= SplitLayout.smallest })
+                    for (a, cell) in after { for (b, other) in after where a != b {
+                        #expect(!cell.insetBy(dx: 1 - SplitLayout.gap, dy: 1 - SplitLayout.gap).intersects(other))
+                    } }
+                    let mine = after[pane.window]!
+                    // An inner edge goes where it was pulled. An outer edge stays at the stage.
+                    if abs(dw) < 1000, abs(dh) < 1000 {
+                        #expect(abs(mine.maxX - (rest.maxX == stage.maxX ? stage.maxX : pulled.maxX)) <= 1)
+                        #expect(abs(mine.minX - (rest.minX == stage.minX ? stage.minX : pulled.minX)) <= 1)
+                        #expect(abs(mine.maxY - (rest.maxY == stage.maxY ? stage.maxY : pulled.maxY)) <= 1)
+                        #expect(abs(mine.minY - (rest.minY == stage.minY ? stage.minY : pulled.minY)) <= 1)
+                    }
+                    #expect(next.settled(in: stage, least: [:]).frames(in: stage) == after)
+                }
+            }
+        }
+    }
+
+    @Test func theLineStaysForAWindowThatWillNotGetSmaller() {
+        let two = SplitLayout(window(1)).dropping(window(2), at: CGPoint(x: stage.maxX - 5, y: stage.midY), in: stage)!.layout
+        let rest = two.frames(in: stage)[window(2)]!
+        let pulled = CGRect(x: rest.minX - 400, y: rest.minY, width: rest.width + 400, height: rest.height)
+        let least = [window(1): CGSize(width: 500, height: 300)]
+        let next = two.stretching(window(2), from: rest, to: pulled, in: stage, least: least)
+        #expect(next.frames(in: stage, least: least)[window(1)]?.width == 500)
+        #expect(next.settled(in: stage, least: least).frames(in: stage)[window(1)]?.width == 500)
+    }
+
+    @Test func aLineStaysWhileWindowsComeAndGoAndEndsWithTheSplit() {
+        let two = SplitLayout(window(1)).dropping(window(2), at: CGPoint(x: stage.maxX - 5, y: stage.midY), in: stage)!.layout
+        let rest = two.frames(in: stage)[window(1)]!
+        let wide = two.stretching(window(1), from: rest, to: CGRect(x: rest.minX, y: rest.minY, width: rest.width + 200, height: rest.height), in: stage)
+        let three = wide.dropping(window(3), at: CGPoint(x: stage.maxX - 5, y: stage.maxY - 5), in: stage)!
+        #expect(three.layout.frames(in: stage)[window(1)]?.width == rest.width + 200)
+        #expect(three.region == three.layout.frames(in: stage)[window(3)] && three.layout.down == 0.5)
+        #expect(three.layout.removing(window(3)).across == wide.across)
+        #expect(wide.removing(window(2)) == SplitLayout(window(1)))
+        // Changing places leaves the line where it is.
+        #expect(wide.arrangements(moving: window(1)).allSatisfy { $0.across == wide.across })
+    }
 }
