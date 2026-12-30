@@ -28,6 +28,13 @@ You need macOS 14 or later. So far it has been tested on Apple silicon with macO
 
 ## What you can do
 
+### Watch one part of any window
+
+Draw a box around a number, a score or a progress bar. It becomes a small live tile above
+the grid that glows when it changes, and one click opens the window.
+
+![A box is drawn around one number in a window, it becomes a live Skybridge watch tile beside five others, and a click on the tile opens the window](Docs/media/watch-tiles.webp)
+
 ### Save windows as a workspace
 
 Pick the windows that belong together and give them a name. Switch between groups with one
@@ -62,11 +69,6 @@ the other smaller, or drag one by its title bar to change places. Save them as a
 if you like.
 
 ![Windows are dragged into a Mac split screen until four share it, then one is moved by its title bar](Docs/media/split.webp)
-
-### Watch one part of a window
-
-Keep a price, a build result or a progress bar in sight. Mark that part of a window and it
-becomes a small live tile above the grid, which glows when it changes.
 
 **Also in Skybridge:** alerts when an app needs you, four color schemes, and an option to
 open by itself when you start talking to Skydive. The [guide](Docs/GUIDE.md) covers
@@ -169,6 +171,8 @@ This is a pilot. The [guide](Docs/GUIDE.md#status) says what still needs testing
 stand-ins made for the recording, with invented content, and are not the real apps. The
 desktop, menu bar, Dock and pointer around them are drawn for the demo too. The camera
 moves were added afterwards, and brief moments are cut out while windows settle into place.
+The watch tiles clip is a short film made from Skybridge's own screens and invented windows:
+the flying pieces, large tiles, sparks and speed are effects.
 App names and icons belong to their owners, who have no connection to Skybridge and do not endorse it.
 
 Updates use [Sparkle](https://sparkle-project.org), whose license is included in the app.
