@@ -12,8 +12,21 @@ public final class ThumbnailFrameCache: EphemeralImageHolding {
     /// one tile that shows it and not every tile on screen.
     @Observable
     final class Slot {
-        var frame: ThumbnailFrame
-        init(_ frame: ThumbnailFrame) { self.frame = frame }
+        var frame: ThumbnailFrame { didSet { note() } }
+        /// The same frame, for a reader that has no use for being told about the next one.
+        @ObservationIgnored private(set) var latest: ThumbnailFrame
+        /// Changes only when the window gets another shape.
+        private(set) var size: CGSize
+        init(_ frame: ThumbnailFrame) {
+            self.frame = frame
+            latest = frame
+            size = CGSize(width: frame.image.width, height: frame.image.height)
+        }
+        private func note() {
+            latest = frame
+            let now = CGSize(width: frame.image.width, height: frame.image.height)
+            if size != now { size = now }
+        }
     }
 
     @ObservationIgnored private var slots: [SourceID: Slot] = [:]
@@ -51,6 +64,18 @@ public final class ThumbnailFrameCache: EphemeralImageHolding {
         // Watched by every reader, so a first frame and a purge are both seen at once.
         _ = membership
         return slots[sourceID]?.frame
+    }
+
+    /// The newest frame, without watching for newer ones. A first frame and a purge are seen.
+    public func latest(for sourceID: SourceID) -> ThumbnailFrame? {
+        _ = membership
+        return slots[sourceID]?.latest
+    }
+
+    /// The size in pixels of a source's pictures, watched instead of the pictures.
+    public func size(for sourceID: SourceID) -> CGSize? {
+        _ = membership
+        return slots[sourceID]?.size
     }
 
     public func purgeAll() {

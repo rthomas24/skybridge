@@ -117,7 +117,7 @@ you go to another app. The table describes Skybridge with Accessibility allowed.
   the windows it opens by itself: Skybridge cannot reopen a particular document, page or
   folder. Whether those come back is up to the app and to **Close windows when quitting an
   application** in System Settings → Desktop & Dock.
-- **Watch tiles** update up to twice a second and last until you quit Skybridge. If the
+- **Watch tiles** update up to five times a second and last until you quit Skybridge. If the
   window changes size, the tile stops and asks you to choose the area again. The window
   has to stay open: a browser tab in the background cannot be watched. Some apps stop
   drawing while another app's window covers them, and the tile then says that it may be

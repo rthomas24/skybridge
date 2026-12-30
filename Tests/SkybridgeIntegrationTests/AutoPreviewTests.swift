@@ -156,11 +156,10 @@ import Testing
         #expect(layout.frames.allSatisfy { $0.height >= 58 && $0.width == 200 })
     }
 
-    @Test func stackOpensInsideTheScreenAndRefreshesFasterThanOnceASecond() {
+    @Test func stackOpensInsideTheScreen() {
         let size = SourceStack.initialSize(count: 10, available: CGSize(width: 1512, height: 900))
         #expect(size.height <= 900 - 28 && size.width == 300)
         #expect(SourceStack.initialSize(count: 2, available: CGSize(width: 1512, height: 900)).height < 400)
-        #expect(SourceStack.refreshInterval <= 0.25)
     }
 
     @Test func menuBarMarkIsATemplateAndTheAppIconShipsInTheRepository() throws {

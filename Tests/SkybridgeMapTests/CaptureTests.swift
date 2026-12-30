@@ -409,7 +409,7 @@ import Testing
 
     @Test func thumbnailSettingsStayLowRate() {
         #expect(ThumbnailSettings().framesPerSecond == 2)
-        #expect(ThumbnailSettings(framesPerSecond: 60).framesPerSecond == 5)
+        #expect(ThumbnailSettings(framesPerSecond: 60).framesPerSecond == 15)
         #expect(ThumbnailSettings(framesPerSecond: 0).framesPerSecond == 1)
     }
 }

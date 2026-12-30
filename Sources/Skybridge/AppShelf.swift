@@ -226,10 +226,10 @@ private struct WindowCard: View {
             Button(action: open) {
                 ZStack {
                     Color.white.opacity(0.035)
-                    if let frame = map.thumbnail(for: source) {
+                    if map.pictureSize(for: source) != nil {
                         TimelineView(.periodic(from: .now, by: 1)) { tick in
                             let paused = PausedMark.reason(for: source, map: map, now: tick.date)
-                            Image(decorative: frame.image, scale: 1).resizable().scaledToFit()
+                            LivePicture(source: source, map: map)
                                 .opacity(paused != nil ? 0.45 : 1)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .overlay(alignment: .topTrailing) { if let paused { PausedMark(reason: paused) } }
@@ -246,7 +246,7 @@ private struct WindowCard: View {
                 Button(action: open) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                        Text(map.thumbnail(for: source) != nil ? "Open in \(source.appName) ↗" : detail)
+                        Text(map.pictureSize(for: source) != nil ? "Open in \(source.appName) ↗" : detail)
                             .lineLimit(1).font(.callout).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }

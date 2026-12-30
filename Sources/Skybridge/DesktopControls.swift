@@ -70,26 +70,26 @@ struct DesktopPreview: View {
     let enlarge: Bool
     let open: () -> Void
     @State private var hovered = false
+    /// Goes up when a picture that had stopped moves again, so that its mark goes at once.
+    @State private var resumed = 0
     @Environment(\.reorderHeld) private var held
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tick in
             let state = map.stateLine(for: source, now: tick.date)
             let paused = PausedMark.reason(for: source, map: map, now: tick.date)
-            let frame = map.thumbnail(for: source)
+            let pixels = map.pictureSize(for: source)
+            let _ = resumed
             ZStack {
                 Color.black.opacity(0.08)
-                if let frame {
-                    let _ = PerfBench.shared?.drew(frame)
+                if let pixels {
                     Button(action: open) {
                         GeometryReader { geo in
                             let size = PreviewSizing.fit(
-                                pixels: CGSize(width: frame.image.width, height: frame.image.height),
-                                native: native, available: geo.size, enlarge: enlarge)
-                            Image(decorative: frame.image, scale: 1).resizable().interpolation(.high)
+                                pixels: pixels, native: native, available: geo.size, enlarge: enlarge)
+                            LivePicture(source: source, map: map, stands: true,
+                                        arrived: paused == nil ? nil : { resumed += 1 })
                                 .frame(width: size.width, height: size.height)
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
-                                .shadow(color: .black.opacity(0.38), radius: 14, y: 8)
                                 .opacity(paused != nil ? 0.4 : 1)
                                 .overlay(alignment: .topTrailing) { if let paused { PausedMark(reason: paused) } }
                                 .position(x: geo.size.width / 2, y: geo.size.height / 2)

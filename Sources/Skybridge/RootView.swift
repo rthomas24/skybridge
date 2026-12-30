@@ -193,7 +193,7 @@ struct RootView: View {
             }
         }
         .task {
-            map.capture.settings = ThumbnailSettings(maxPixelSize: CGSize(width: 1280, height: 800), framesPerSecond: 4)
+            map.capture.settings = ThumbnailSettings(maxPixelSize: CGSize(width: 1280, height: 800), framesPerSecond: 10)
             var tick = 0
             var windowsChanged = false
             while !Task.isCancelled {

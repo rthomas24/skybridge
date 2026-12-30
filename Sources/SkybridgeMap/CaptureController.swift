@@ -16,21 +16,21 @@ public struct CaptureTarget: Hashable, Sendable {
     }
 }
 
-/// Thumbnails are for finding, not reading: small and slow on purpose.
+/// Thumbnails are for finding, not reading: small, and no faster than that takes.
 public struct ThumbnailSettings: Hashable, Sendable {
     /// Longest edges of the output, in pixels.
     public var maxPixelSize: CGSize
-    /// Frames per second. Kept between 1 and 5.
+    /// Frames per second at most, between 1 and 15. macOS sends none while nothing changes.
     public var framesPerSecond: Int
 
     public init(maxPixelSize: CGSize = CGSize(width: 480, height: 320), framesPerSecond: Int = 2) {
         self.maxPixelSize = maxPixelSize
-        self.framesPerSecond = min(5, max(1, framesPerSecond))
+        self.framesPerSecond = min(15, max(1, framesPerSecond))
     }
 
     /// For a window with a watched part: sharp enough to read small text in the crop, and
     /// slower to make up for it.
-    public static let watched = ThumbnailSettings(maxPixelSize: CGSize(width: 2560, height: 1600), framesPerSecond: 2)
+    public static let watched = ThumbnailSettings(maxPixelSize: CGSize(width: 2560, height: 1600), framesPerSecond: 5)
 }
 
 /// What a running stream reports.

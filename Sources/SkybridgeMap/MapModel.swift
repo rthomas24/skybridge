@@ -417,14 +417,23 @@ public final class MapModel {
     /// The picture to draw for a source, or nil. Nil whenever sources are hidden, the app
     /// is excluded or the user has not allowed this source's pixels.
     public func thumbnail(for source: Source) -> ThumbnailFrame? {
-        guard let store, !store.sourcesHidden, store.privacy.mayShowPixels(of: source) else {
-            return nil
-        }
-        return frames.frame(for: source.id)
+        mayDraw(source) ? frames.frame(for: source.id) : nil
+    }
+
+    /// The size of the picture `thumbnail(for:)` gives, or nil when it gives none. A view that
+    /// needs only this is not drawn again for every new picture.
+    public func pictureSize(for source: Source) -> CGSize? {
+        mayDraw(source) ? frames.size(for: source.id) : nil
+    }
+
+    private func mayDraw(_ source: Source) -> Bool {
+        guard let store else { return false }
+        return !store.sourcesHidden && store.privacy.mayShowPixels(of: source)
     }
 
     public func freshness(for source: Source, now: Date) -> FrameFreshness {
-        guard let frame = thumbnail(for: source) else { return .noPicture }
+        // Asked again as time passes. Not told about every new picture.
+        guard mayDraw(source), let frame = frames.latest(for: source.id) else { return .noPicture }
         return freshnessRule.evaluate(
             frameAt: frame.capturedAt, lastSignalAt: capture.lastSignal(for: source.id),
             streamSuspended: capture.isSuspended(source.id) || !capture.isStreaming(source.id),

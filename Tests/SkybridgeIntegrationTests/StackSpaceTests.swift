@@ -15,7 +15,7 @@ private final class FakeNeighbors: StackSpaceSystem {
         init(_ rect: CGRect) { self.rect = rect }
         var frame: CGRect? { gone ? nil : rect }
         var isGone: Bool { gone }
-        func place(_ frame: CGRect) {
+        func place(_ frame: CGRect, quick: Bool) {
             guard !stuck else { return }
             moves += 1
             rect = CGRect(x: frame.minX, y: frame.minY, width: max(minimumWidth, frame.width), height: frame.height)

@@ -24,8 +24,8 @@ struct SourceStack: View {
 
     static let header: CGFloat = 46
     static let minimumSize = CGSize(width: 200, height: 150)
-    /// Refresh at the capture rate so the pictures move, not tick once a second.
-    static let refreshInterval: TimeInterval = 0.25
+    /// How often each card checks whether its picture has stopped. The pictures move by themselves.
+    static let refreshInterval: TimeInterval = 1
 
     /// Room for the tab list: every tab if few, otherwise a scrolling third or so.
     static func tabListHeight(count: Int) -> CGFloat {
@@ -150,9 +150,8 @@ struct SourceStack: View {
                 Color.black.opacity(0.32)
                 TimelineView(.periodic(from: .now, by: Self.refreshInterval)) { tick in
                     let paused = map.freshness(for: source, now: tick.date).isPaused
-                    if !hidden, let frame = map.thumbnail(for: source) {
-                        Image(decorative: frame.image, scale: 1).resizable().interpolation(.medium)
-                            .scaledToFit().opacity(paused ? 0.4 : 1)
+                    if !hidden, map.pictureSize(for: source) != nil {
+                        LivePicture(source: source, map: map).opacity(paused ? 0.4 : 1)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .overlay { if paused { Image(systemName: "pause.circle.fill").font(.title2) } }
                     } else {

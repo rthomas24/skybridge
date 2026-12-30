@@ -260,8 +260,8 @@ private struct WorkspaceChoice: View {
         Button(action: toggle) {
             VStack(spacing: 0) {
                 Group {
-                    if let frame = map.thumbnail(for: source) {
-                        Image(decorative: frame.image, scale: 1).resizable().scaledToFit().padding(8)
+                    if map.pictureSize(for: source) != nil {
+                        LivePicture(source: source, map: map).padding(8)
                     } else {
                         AppIcon(image: icon, size: 56)
                     }
