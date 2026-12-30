@@ -75,6 +75,7 @@ struct DesktopPreview: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tick in
             let state = map.stateLine(for: source, now: tick.date)
+            let paused = PausedMark.reason(for: source, map: map, now: tick.date)
             let frame = map.thumbnail(for: source)
             ZStack {
                 Color.black.opacity(0.08)
@@ -89,10 +90,11 @@ struct DesktopPreview: View {
                                 .frame(width: size.width, height: size.height)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                                 .shadow(color: .black.opacity(0.38), radius: 14, y: 8)
+                                .opacity(paused != nil ? 0.4 : 1)
+                                .overlay(alignment: .topTrailing) { if let paused { PausedMark(reason: paused) } }
                                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
                         }
-                            .padding(.horizontal, 12).padding(.bottom, 42).padding(.top, 10)
-                            .opacity(map.freshness(for: source, now: tick.date).isPaused ? 0.4 : 1)
+                            .padding(10)
                             .overlay {
                                 if hovered && !held {
                                     Label("Open in " + source.appName, systemImage: "arrow.up.forward.app")
@@ -106,16 +108,41 @@ struct DesktopPreview: View {
                     .help("Switch to the app. The click is not sent into the preview.")
                     .onHover { hovered = $0 }
                 } else if case .failed = map.capture.streamStates[source.id] {
-                    Button("Retry preview") { map.retryFailedStreams(only: source.id) }.buttonStyle(.bordered)
+                    VStack(spacing: 10) {
+                        note(state.text)
+                        Button("Retry preview") { map.retryFailedStreams(only: source.id) }.buttonStyle(.bordered)
+                    }
+                } else if source.availability == .available {
+                    ProgressView().help(state.text)
                 } else {
-                    ProgressView()
+                    // Nothing may come for a long time, so say why.
+                    note(state.text)
                 }
             }
-            .overlay(alignment: .bottomLeading) {
-                Label((enlarge ? "Fit pane  ·  " : "Fit up to 100%  ·  ") + state.text, systemImage: state.symbolName)
-                    .font(.callout).padding(8).background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 12))
-                    .padding(10).allowsHitTesting(false)
-            }
         }
+    }
+}
+
+/// Said in the middle of a card that has no picture to show.
+private func note(_ text: String) -> some View {
+    Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 20)
+}
+
+/// Says that a picture is not live any more, and nothing else: a live picture and one that
+/// merely sits still have no mark. The reason is in the tooltip and for VoiceOver.
+struct PausedMark: View {
+    let reason: String
+
+    /// Nil for a picture that needs no mark. A window behind another one gets none by itself:
+    /// on a busy desktop that would mark nearly every card.
+    static func reason(for source: Source, map: MapModel, now: Date) -> String? {
+        map.freshness(for: source, now: now).isPaused ? map.stateLine(for: source, now: now).text : nil
+    }
+    var body: some View {
+        Image(systemName: "pause.fill").font(.system(size: 11, weight: .bold))
+            .frame(width: 26, height: 26).background(.black.opacity(0.72), in: Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.25)))
+            .padding(8).contentShape(Rectangle())
+            .help(reason).accessibilityLabel(reason)
     }
 }

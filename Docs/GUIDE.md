@@ -73,6 +73,8 @@ you go to another app. The table describes Skybridge with Accessibility allowed.
 - The grid shows your windows live. **All windows** lists every window so you can
   search, check individual ones and choose what is shown. **Show titles** reveals
   document names to anyone watching.
+- A small pause icon on a picture means that it stopped updating, for example because the
+  window is minimized. Point at the icon to see why and how old the picture is.
 - Remove a preview with its close button. **Stop capture** ends every preview, and
   **Start live previews** brings them back.
 - **Add a window** uses the macOS single-window picker. Cancel or wait 30 seconds

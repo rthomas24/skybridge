@@ -228,14 +228,11 @@ private struct WindowCard: View {
                     Color.white.opacity(0.035)
                     if let frame = map.thumbnail(for: source) {
                         TimelineView(.periodic(from: .now, by: 1)) { tick in
-                            let state = map.stateLine(for: source, now: tick.date)
+                            let paused = PausedMark.reason(for: source, map: map, now: tick.date)
                             Image(decorative: frame.image, scale: 1).resizable().scaledToFit()
-                                .opacity(map.freshness(for: source, now: tick.date).isPaused ? 0.45 : 1)
+                                .opacity(paused != nil ? 0.45 : 1)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .overlay(alignment: .bottomLeading) {
-                                    Text(state.text).font(.callout).padding(6)
-                                        .background(.black.opacity(0.84), in: Capsule()).padding(7)
-                                }
+                                .overlay(alignment: .topTrailing) { if let paused { PausedMark(reason: paused) } }
                         }
                     } else {
                         iconView

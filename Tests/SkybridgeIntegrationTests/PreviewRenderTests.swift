@@ -11,6 +11,12 @@ struct PreviewDiscovery: WindowDiscovering {
     func discoverWindows() async throws -> [DiscoveredWindow] { windows }
 }
 
+/// A window list that can change.
+final class ChangingDiscovery: WindowDiscovering, @unchecked Sendable {
+    var windows: [DiscoveredWindow] = []
+    func discoverWindows() async throws -> [DiscoveredWindow] { windows }
+}
+
 @MainActor final class PreviewBackend: CaptureBackend {
     var windows = ["Travel notes", "Ridership", "Calendar"].enumerated().map { i, name in
         DiscoveredWindow(binding: WindowBinding(processID: 9_000_000 + Int32(i), windowID: UInt32(i + 1)),
@@ -53,7 +59,7 @@ private struct SampleWindow: View {
                 Spacer()
                 Text("SAMPLE  /  PORTLAND").font(.system(size: 13, weight: .bold, design: .monospaced))
             }.frame(height: 18)
-            switch id {
+            switch (id - 1) % 3 + 1 {
             case 1:
                 Text("By the river").font(.system(size: 39, weight: .bold, design: .serif)).padding(.vertical, 20)
                 ForEach(["Lunch at the market", "Waterfront bike ride", "Sunset at the bridge"], id: \.self) { item in
@@ -88,9 +94,9 @@ private struct SampleWindow: View {
             Spacer(minLength: 0)
         }
         .padding(32).frame(width: 490, height: 416, alignment: .topLeading)
-        .foregroundStyle(id == 2 ? Color.white : Color.black)
-        .background(id == 1 ? Color(red: 1, green: 0.94, blue: 0.78) :
-                    id == 2 ? Color(red: 0.02, green: 0.22, blue: 0.24) :
+        .foregroundStyle((id - 1) % 3 == 1 ? Color.white : Color.black)
+        .background((id - 1) % 3 == 0 ? Color(red: 1, green: 0.94, blue: 0.78) :
+                    (id - 1) % 3 == 1 ? Color(red: 0.02, green: 0.22, blue: 0.24) :
                               Color(red: 0.92, green: 0.92, blue: 1))
     }
 }
@@ -131,6 +137,56 @@ private struct SampleWindow: View {
         }
         let png = try #require(image.representation(using: .png, properties: [:]))
         try png.write(to: URL(fileURLWithPath: output), options: .atomic)
+    }
+
+    /// Set SKYBRIDGE_QA_CARDS to a folder to export the grid with few and with many windows.
+    @Test func onlyAPictureThatStoppedGetsAMark() async throws {
+        _ = NSApplication.shared
+        for count in [4, 14] {
+            let store = WorkspaceStore()
+            let backend = PreviewBackend()
+            let names = ["Travel notes", "Ridership", "Calendar"]
+            backend.windows = (0..<count).map { (i: Int) -> DiscoveredWindow in
+                let binding = WindowBinding(processID: Int32(9_100_000 + i), windowID: UInt32(i + 1))
+                return DiscoveredWindow(binding: binding, appName: names[i % 3], bundleID: "test.card.\(i)", isOnScreen: true)
+            }
+            let discovery = ChangingDiscovery()
+            discovery.windows = backend.windows
+            let model = MapFeature.install(into: store, backend: backend, discovery: discovery)
+            defer { store.stopCaptureAndPurge() }
+            await model.refresh()
+            for window in backend.windows {
+                backend.picked.insert(window.binding.windowID)
+                if let source = store.sources.first(where: { $0.binding?.windowID == window.binding.windowID }) {
+                    store.setPixelConsent(.pixelsAllowed, for: source.id)
+                }
+            }
+            model.storeChanged()
+            for _ in 0..<200 where model.frames.count < count { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(model.frames.count == count)
+            // The second one is minimized, and another window hides the third.
+            var windows = backend.windows
+            windows[1].isMinimized = true
+            windows[1].isOnScreen = false
+            windows[2].isCovered = true
+            // The grid reads the list again as it opens.
+            discovery.windows = windows
+            await model.refresh()
+            func mark(_ index: Int, after seconds: TimeInterval = 0) -> String? {
+                store.sources.first { $0.binding == windows[index].binding }
+                    .flatMap { PausedMark.reason(for: $0, map: model, now: Date().addingTimeInterval(seconds)) }
+            }
+            #expect(mark(0) == nil && mark(2) == nil && mark(3) == nil)
+            #expect(mark(1)?.hasPrefix("Paused · minimised · picture") == true)
+            // A stream that has gone quiet.
+            #expect(mark(0, after: 60)?.contains("paused · picture") == true)
+            guard let folder = ProcessInfo.processInfo.environment["SKYBRIDGE_QA_CARDS"], !folder.isEmpty else { continue }
+            let session = DesktopSession.shared
+            try write(RootView(store: store), CGSize(width: 1920, height: 1080), to: folder + "/grid-\(count).png")
+            session.expanded = store.sources[0].id.description
+            try write(RootView(store: store), CGSize(width: 1920, height: 1080), to: folder + "/large-\(count).png")
+            session.expanded = nil
+        }
     }
 
     /// Set SKYBRIDGE_QA_WORKSPACES to a folder to export the header and the editor.
