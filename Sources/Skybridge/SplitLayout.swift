@@ -102,6 +102,31 @@ struct SplitLayout: Equatable {
         return next
     }
 
+    /// The lines that the person has hold of in the space between the windows, and how far
+    /// from each the pointer was then. Both where the lines cross.
+    struct Grip: Equatable { var x: CGFloat?, y: CGFloat? }
+
+    /// Nil at a point that is not between two windows.
+    func grip(at point: CGPoint, in stage: CGRect, least: [WindowBinding: CGSize] = [:]) -> Grip? {
+        guard stage.contains(point), !frames(in: stage, least: least).values.contains(where: { $0.contains(point) }) else { return nil }
+        let line = lines(in: stage, least: least)
+        let x = point.x - stage.minX - line.x, y = point.y - stage.minY - line.y
+        let grip = Grip(x: splitsAcross && (0...Self.gap).contains(x) ? x : nil, y: splitsDown && (0...Self.gap).contains(y) ? y : nil)
+        return grip == Grip() ? nil : grip
+    }
+
+    /// The person pulls the space between the windows to `point`.
+    func pulling(_ grip: Grip, to point: CGPoint, in stage: CGRect) -> SplitLayout {
+        func part(_ line: CGFloat, _ total: CGFloat) -> CGFloat {
+            let edge = min(Self.smallest, total / 2)
+            return min(max(line.rounded(), edge), total - edge) / max(1, total)
+        }
+        var next = self
+        if let x = grip.x { next.across = part(point.x - stage.minX - x, stage.width - Self.gap) }
+        if let y = grip.y { next.down = part(point.y - stage.minY - y, stage.height - Self.gap) }
+        return next
+    }
+
     /// With the lines where they really are, after a window would not get as small as asked.
     func settled(in stage: CGRect, least: [WindowBinding: CGSize]) -> SplitLayout {
         let line = lines(in: stage, least: least)

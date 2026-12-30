@@ -212,6 +212,8 @@ final class DesktopSession {
     @ObservationIgnored private var stackFrame: CGRect?
 
     func show() {
+        // Not when this window holds the Stack: its cards must not flash across the display.
+        let ready = stackView == nil
         awaitingPickerFocus = false
         pickerReturn?.cancel()
         if stackView != nil, let window { stackFrame = window.frame }
@@ -226,6 +228,8 @@ final class DesktopSession {
         returnPanel?.close()
         returnPanel = nil
         guard let window, let screen = NSScreen.main ?? window.screen else { return }
+        // The switcher floats above every window, the grid included, so it goes first.
+        silo.hideSwitcher()
         if !presenting {
             bars.willHide(from: NSApp.presentationOptions)
             // Coming back soon after leaving, macOS can still report the bars as hidden.
@@ -239,6 +243,9 @@ final class DesktopSession {
             let frame = gridFrame(on: screen)
             if window.frame != frame { window.setFrame(frame, display: true) }
             window.orderFrontRegardless()
+            // macOS shows a window that was put in front only once everything changed in this
+            // turn is laid out. The grid as it was is right already, so show it now.
+            if ready { CATransaction.flush() }
         }
         PerfBench.time("show.activate") {
             Foreground.bringSkybridge()

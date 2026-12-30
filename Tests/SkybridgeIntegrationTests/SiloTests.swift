@@ -20,7 +20,7 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         }
         var frame: CGRect? { gone ? nil : rect }
         var isGone: Bool { gone }
-        func place(_ frame: CGRect) {
+        func place(_ frame: CGRect, quick: Bool) {
             guard !stuck else { return }
             rect = CGRect(x: frame.minX, y: frame.minY,
                           width: min(maximum.width, max(minimum.width, frame.width)),
@@ -100,6 +100,9 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         return window
     }
     func open(on screen: NSScreen, visible: CGRect) { coverEverything() }
+    var showsSwitcher = true
+    func furnish() {}
+    func hideSwitcher() { showsSwitcher = false }
     func cover(below window: UInt32) {
         let others = order.filter { $0 != Self.backdrop }
         move(Self.backdrop, to: others.firstIndex(of: window).map { $0 + 1 } ?? 0)
@@ -567,6 +570,65 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         #expect(silo.end() == nil && a.rect.width == 600 && b.rect.width == 600)
     }
 
+    /// A person aims at the space between the windows as often as at an edge. That space is
+    /// Skybridge's own, and a drag there used to do nothing.
+    @Test func theSpaceBetweenTheWindowsIsAHandleToo() {
+        let desktop = FakeDesktop()
+        let (silo, all, _) = four(desktop)
+        let windows = Array(all.prefix(4)), before = frames(windows), order = desktop.order
+        func pull(from: CGPoint, by move: CGSize) {
+            let start = windows[0].rect
+            desktop.pointer = from
+            desktop.pointerIsDown = true
+            #expect(silo.takeLine())
+            for step in 1...10 {
+                desktop.pointer = CGPoint(x: from.x + move.width * CGFloat(step) / 10, y: from.y + move.height * CGFloat(step) / 10)
+                silo.pullLine()
+                silo.check()
+            }
+            // Follows during the drag, before the button is up.
+            #expect(windows[0].rect.size == CGSize(width: start.width + move.width, height: start.height + move.height))
+            desktop.pointerIsDown = false
+            silo.letGoOfLine()
+            for _ in 0..<30 { silo.check() }
+        }
+        let box = before[0]
+        pull(from: CGPoint(x: box.maxX + 5, y: box.midY), by: CGSize(width: -120, height: 0))
+        #expect(zip(windows, before).map { $0.rect.width - $1.width } == [-120, 120, 120, -120])
+        pull(from: CGPoint(x: box.minX + 50, y: box.maxY + 5), by: CGSize(width: 0, height: 90))
+        #expect(zip(windows, before).map { $0.rect.height - $1.height } == [90, 90, -90, -90])
+        // Where they cross, both.
+        pull(from: CGPoint(x: box.maxX - 115, y: box.maxY + 95), by: CGSize(width: 40, height: -30))
+        expectLocked(silo, windows)
+        #expect(desktop.order == order)
+        // A window, the edge of the stage and a window alone have no line.
+        desktop.pointer = CGPoint(x: box.midX, y: box.midY)
+        #expect(!silo.takeLine())
+        desktop.pointer = CGPoint(x: box.minX - 5, y: box.midY)
+        #expect(!silo.takeLine())
+    }
+
+    /// The button can come up over another window, which then gets the event.
+    @Test func aLineStopsAtTheSmallestSizeAndIsLetGoWithoutTheEvent() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11), b = desktop.add(2, 21)
+        a.minimum = CGSize(width: 500, height: 300)
+        let (silo, sources) = start(desktop, [a, b])
+        drop(silo, sources[1], 0.9, 0.5)
+        desktop.pointer = CGPoint(x: a.rect.maxX + 5, y: a.rect.midY)
+        desktop.pointerIsDown = true
+        #expect(silo.takeLine())
+        for _ in 0..<40 { desktop.pointer?.x -= 10; silo.pullLine(); silo.check() }
+        desktop.pointerIsDown = false
+        for _ in 0..<30 { silo.check() }
+        #expect(a.rect.width == 500 && b.rect.minX == a.rect.maxX + SplitLayout.gap)
+        expectLocked(silo, [a, b])
+        let kept = frames([a, b])
+        desktop.pointer?.x -= 100
+        silo.pullLine()
+        #expect(frames([a, b]) == kept)
+    }
+
     @Test func aLineMovesEveryWindowBesideItAndACornerMovesBoth() {
         let desktop = FakeDesktop()
         let (silo, all, _) = four(desktop)
@@ -615,7 +677,7 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         let (silo, sources) = start(desktop, [a, b])
         drop(silo, sources[1], 0.9, 0.5)
         var step = 0
-        stretch(desktop, silo, b, .left, by: -300) { step += 1; a.stuck = step == 3 || step == 4 || step == 9 }
+        stretch(desktop, silo, b, .left, by: -300) { step += 1; a.stuck = (3...6).contains(step) || step == 9 }
         a.stuck = false
         letGo(desktop, silo)
         #expect(a.rect.width == 395)
@@ -638,6 +700,16 @@ private final class FakeDesktop: SiloSystem, SiloSurface {
         letGo(desktop, silo)
         #expect(b.rect.minX == stage.minX && silo.split.windows == [b.binding, a.binding])
         expectLocked(silo, [a, b])
+    }
+
+    /// The switcher floats over every window, so it goes before the grid comes back.
+    @Test func theSwitcherLeavesBeforeTheGridReturns() {
+        let desktop = FakeDesktop()
+        let a = desktop.add(1, 11)
+        let (silo, _) = start(desktop, [a])
+        silo.hideSwitcher()
+        #expect(!desktop.showsSwitcher && silo.active)
+        #expect(silo.end() == nil)
     }
 
     /// An outer edge has no neighbor, and a size that an app or macOS chose is not a drag.
@@ -1064,6 +1136,33 @@ struct SplitLiveTests {
         now = try await rest()
         print("LIVE after +150", now)
         #expect(abs(now.0.width - (left.width + 150)) <= 1 && now.1.minX - now.0.maxX == SplitLayout.gap)
+        // The space between them, through the window that macOS gives the mouse there.
+        let from = CGPoint(x: now.0.maxX + 5, y: now.0.midY), top = NSScreen.screens[0].frame.height
+        let hit = NSWindow.windowNumber(at: CGPoint(x: from.x, y: top - from.y), belowWindowWithWindowNumber: 0)
+        #expect(hit == Int(panels.backdropID))
+        let backdrop = try #require(NSApp.window(withWindowNumber: hit))
+        func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws {
+            system.pointer = point
+            system.pointerIsDown = type != .leftMouseUp
+            let event = try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: point.x, y: top - point.y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                        windowNumber: hit, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            slowest = max(slowest, ContinuousClock().measure { backdrop.sendEvent(event) })
+        }
+        slowest = .zero
+        try mouse(.leftMouseDown, from)
+        for step in 1...25 {
+            try mouse(.leftMouseDragged, CGPoint(x: from.x - CGFloat(step) * 10, y: from.y))
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        let halfway = (try #require(handles[0].frame), try #require(handles[1].frame)), wide = now
+        try mouse(.leftMouseUp, CGPoint(x: from.x - 250, y: from.y))
+        now = try await rest()
+        print("LIVE space, held", halfway, "\nLIVE space, let go", now, "slowest", slowest)
+        #expect(abs(halfway.0.width - (wide.0.width - 250)) <= 20 && abs(halfway.1.width - (wide.1.width + 250)) <= 20)
+        #expect(now.0.width == wide.0.width - 250 && now.1.width == wide.1.width + 250 && now.1.minX - now.0.maxX == SplitLayout.gap)
+        // Still in front of the backdrop, which must not come up when it is clicked.
+        let order = system.rows().map { Int($0.id) }
+        #expect(order.last { id in id == hit || sources.contains { Int($0.binding!.window.windowID) == id } } == hit)
         #expect(silo.end() == nil)
         #expect(handles.map(\.frame) == before)
     }

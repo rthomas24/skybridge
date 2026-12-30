@@ -36,11 +36,16 @@ protocol SiloHandle: AnyObject {
     var frame: CGRect? { get }
     var isGone: Bool { get }
     /// Moves, and resizes if the window allows it. The app may settle on another size.
-    func place(_ frame: CGRect)
+    /// `quick` does not wait long for an app that takes its time.
+    func place(_ frame: CGRect, quick: Bool)
     /// Makes this the app's front window and the app the front app.
     func raise()
     /// Brings the window up without giving its app the keyboard.
     func lift()
+}
+
+extension SiloHandle {
+    func place(_ frame: CGRect) { place(frame, quick: false) }
 }
 
 @MainActor
@@ -60,8 +65,11 @@ protocol SiloSurface: AnyObject {
     var backdropID: UInt32 { get }
     /// False while the person is on another Space, where the silo leaves things alone.
     var isOnActiveSpace: Bool { get }
-    /// Shows the backdrop over everything, and the switcher.
+    /// Shows the backdrop over everything, and the place of the switcher.
     func open(on screen: NSScreen, visible: CGRect)
+    /// Draws what is on them. Takes longer, so it comes after the window has been called.
+    func furnish()
+    func hideSwitcher()
     func cover(below window: UInt32)
     func coverEverything()
     /// Shows where a dragged window would land, over everything.
@@ -181,7 +189,9 @@ final class Silo {
         var least = CGSize.zero
         var most = CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
         /// The size it kept when it was last asked for another one while an edge was pulled.
-        var refused: CGSize?
+        var refused: (size: CGSize, times: Int)?
+        /// This many times is a limit. Fewer can be an app that is slow to draw itself.
+        static let enough = 6
         /// Before the person gives it another size: what it accepts is seen again then.
         mutating func forgetLimits() {
             refused = nil
@@ -240,6 +250,8 @@ final class Silo {
     /// another one, with the split and its own place when that began.
     private struct Stretch { let window: WindowBinding, base: SplitLayout, rest: CGRect, least: [WindowBinding: CGSize] }
     @ObservationIgnored private var stretch: Stretch?
+    /// The space between the windows, while the person has hold of that and not of an edge.
+    @ObservationIgnored private var grip: SplitLayout.Grip?
     /// Where windows were at the last look with the pointer down.
     @ObservationIgnored private var pulled: [WindowBinding: CGRect] = [:]
     /// Windows seen out of their place, where, and for how many looks they have been there.
@@ -278,8 +290,12 @@ final class Silo {
               surface: surface, members: members)
         PerfBench.time("silo.surface") { surface.open(on: screen, visible: visible) }
         present(source, handle)
+        PerfBench.time("silo.furnish") { surface.furnish() }
         watch()
     }
+
+    /// Before the grid comes back over the stage.
+    func hideSwitcher() { surface?.hideSwitcher() }
 
     /// Everything but the display and the timer, so tests can drive it by hand.
     func begin(stage: CGRect, surface: any SiloSurface, members: @escaping () -> [Source]) {
@@ -394,7 +410,8 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
     /// Moves every window on the stage that does not have its present place yet.
     /// All but the one the person holds, if there is one.
     /// `learns` is off while an edge is pulled: an app that is a moment late with a new size
-    /// must not be taken for one that cannot have it. One that keeps the same size twice is.
+    /// must not be taken for one that cannot have it. One that keeps its size
+    /// again and again is.
     private func arrange(except held: WindowBinding? = nil, learns: Bool = true) {
         guard showsSplit else {
             if let current, let item = staged[current], item.cell != stage { putOnStage(current) }
@@ -433,14 +450,21 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
         let size = CGSize(width: max(item.least.width, min(item.most.width, cell.width)),
                           height: max(item.least.height, min(item.most.height, cell.height)))
         let target = CGRect(origin: SplitLayout.origin(size, in: cell, stage: stage), size: size)
-        item.handle.place(target)
-        guard let actual = item.handle.frame, actual.size != size else { return }
+        item.handle.place(target, quick: !learns)
+        guard let actual = item.handle.frame, actual.size != size else {
+            staged[window]?.refused = nil
+            return
+        }
+        // Perhaps only late, and there is another look in a moment.
+        if !learns {
+            let times = item.refused?.size == actual.size ? (item.refused?.times ?? 0) + 1 : 1
+            staged[window]?.refused = (actual.size, times)
+            guard times >= Staged.enough else { return }
+        }
         let final = SplitLayout.origin(actual.size, in: cell, stage: stage)
         if actual.origin != final { item.handle.place(CGRect(origin: final, size: actual.size)) }
         // A window held still by a dialog says nothing about the sizes it can have.
-        let refused = item.refused
-        staged[window]?.refused = learns ? nil : actual.size
-        guard learns || refused == actual.size, let settled = item.handle.frame, abs(settled.minX - final.x) <= 1, abs(settled.minY - final.y) <= 1 else { return }
+        guard let settled = item.handle.frame, abs(settled.minX - final.x) <= 1, abs(settled.minY - final.y) <= 1 else { return }
         // A few points are the steps in which a Terminal window grows, not a limit.
         for side in [\CGSize.width, \CGSize.height] {
             if actual.size[keyPath: side] > size[keyPath: side] + SplitLayout.gap { staged[window]?.least[keyPath: side] = actual.size[keyPath: side] }
@@ -467,10 +491,10 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
 
     // MARK: Windows moved by the person
 
-    private func release() { grab = nil; stretch = nil; pulled = [:]; strays = [:]; locks = [:] }
+    private func release() { grab = nil; stretch = nil; grip = nil; pulled = [:]; strays = [:]; locks = [:] }
 
     /// True while something is out of place, which is worth looking at more often.
-    private var moving: Bool { grab != nil || stretch != nil || !strays.isEmpty || !pulled.isEmpty }
+    private var moving: Bool { grab != nil || stretch != nil || grip != nil || !strays.isEmpty || !pulled.isEmpty }
 
     /// Keeps the windows in their places. While one of a split is dragged the others move
     /// aside for it, and when it is let go it locks in. While one is resized by an edge that
@@ -479,6 +503,8 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
     private func keepPlaces(_ rows: [SiloRow]) {
         // A card on its way from the switcher moves no window.
         guard drag == nil else { return }
+        // Skybridge moves every window itself then, so a look at where they are says nothing.
+        if grip != nil { return system.pointerIsDown ? () : letGoOfLine() }
         let panes = layout.windows
         if let held = grab?.window, !panes.contains(held) { grab = nil }
         if let held = stretch?.window, !panes.contains(held) || !showsSplit { stretch = nil }
@@ -519,6 +545,37 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
         arrange(except: grab.window)
     }
 
+    /// Which lines the pointer could take hold of where it is.
+    var lineUnderPointer: SplitLayout.Grip? {
+        guard active, showsSplit, drag == nil, let pointer = system.pointer else { return nil }
+        return split.grip(at: pointer, in: stage, least: least)
+    }
+
+    /// The pointer went down in the space between two windows, which is Skybridge's own.
+    func takeLine() -> Bool {
+        guard let found = lineUnderPointer else { return false }
+        release()
+        grip = found
+        return true
+    }
+
+    func pullLine() {
+        guard let grip, showsSplit, let pointer = system.pointer else { return }
+        let next = split.pulling(grip, to: pointer, in: stage)
+        guard next != split else { return }
+        // What the apps accept is seen anew each time.
+        layout.windows.forEach { staged[$0]?.forgetLimits() }
+        split = next
+        arrange(learns: false)
+    }
+
+    func letGoOfLine() {
+        guard grip != nil else { return }
+        grip = nil
+        guard showsSplit else { return }
+        fillPlaces()
+    }
+
     /// The window of the split whose edge the person has hold of: it has another size, and the
     /// pointer is at the edge that moved. A window that an app or macOS resizes is not.
     private func stretched(_ panes: [WindowBinding], _ frames: [WindowBinding: CGRect]) -> Stretch? {
@@ -542,6 +599,10 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
     private func finish(_ stretch: Stretch, at frame: CGRect) {
         self.stretch = nil
         split = stretch.base.stretching(stretch.window, from: stretch.rest, to: frame, in: stage, least: stretch.least)
+        fillPlaces()
+    }
+
+    private func fillPlaces() {
         for window in split.windows {
             staged[window]?.forgetLimits()
             staged[window]?.cell = nil
@@ -730,7 +791,7 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
             placing = Self.placingLooks
         }
         keepPlaces(rows)
-        if placing > 0, grab == nil, stretch == nil, let current {
+        if placing > 0, grab == nil, stretch == nil, grip == nil, let current {
             placing -= 1
             for window in layout.windows where isBackInPlace(window) {
                 if showsSplit, let cell = staged[window]?.cell { put(window, in: cell) } else { putOnStage(current) }
@@ -776,12 +837,23 @@ PerfBench.time("silo.raise") { staged[binding]?.handle.raise() }
         }
     }
 
+    /// The time to the next look: short while the person moves an edge or a window, or an
+    /// app still comes forward. A button pressed over a split ends a long one early.
+    private func pause() async {
+        if grab != nil || stretch != nil { return (try? await Task.sleep(for: .milliseconds(16))) ?? () }
+        if !settled || brisk > 0 || moving { return (try? await Task.sleep(for: .milliseconds(40))) ?? () }
+        for _ in 0..<5 {
+            try? await Task.sleep(for: .milliseconds(40))
+            if showsSplit, system.pointerIsDown { return }
+        }
+    }
+
     private func watch() {
         watcher?.cancel()
         watcher = Task { [weak self] in
             while !Task.isCancelled {
                 // Look quickly while an app is still coming forward.
-                try? await Task.sleep(for: .milliseconds(self?.settled == false || (self?.brisk ?? 0) > 0 || self?.moving == true ? 40 : 200))
+                await self?.pause()
                 guard !Task.isCancelled, let self else { return }
                 if self.brisk > 0 { self.brisk -= 1 }
                 self.check()
@@ -968,7 +1040,7 @@ final class LiveSiloHandle: SiloHandle {
         return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &value) == .invalidUIElement
     }
 
-    func place(_ target: CGRect) {
+    func place(_ target: CGRect, quick: Bool) {
         var size = target.size
         var point = target.origin
         guard let extent = AXValueCreate(.cgSize, &size), let origin = AXValueCreate(.cgPoint, &point) else { return }
@@ -979,7 +1051,7 @@ final class LiveSiloHandle: SiloHandle {
         }
         AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, origin)
         // Setters can return before the app commits the frame. Wait briefly, reads only.
-        try? TileGrid.verify(target, label: "") { AX.frame(element) }
+        try? TileGrid.verify(target, label: "", patience: quick ? 0.035 : 0.23) { AX.frame(element) }
     }
 
     func lift() { AXUIElementPerformAction(element, kAXRaiseAction as CFString) }
@@ -1058,6 +1130,9 @@ extension LiveSiloSystem: StackSpaceSystem {
 /// A panel that never takes keyboard focus and never rises over the app when clicked.
 private final class SiloPanel: NSPanel {
     var clicked: () -> Void = {}
+    /// Has the space between split windows, on the backdrop.
+    weak var lines: Silo?
+    private var pulls = false
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
@@ -1075,6 +1150,20 @@ private final class SiloPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown where lines?.takeLine() == true:
+            pulls = true
+            return NSApp.preventWindowOrdering()
+        case .leftMouseDragged where pulls: return lines?.pullLine() ?? ()
+        case .leftMouseUp where pulls:
+            pulls = false
+            return lines?.letGoOfLine() ?? ()
+        case .mouseMoved:
+            if let line = lines?.lineUnderPointer {
+                (line.x == nil ? NSCursor.resizeUpDown : line.y == nil ? .resizeLeftRight : .crosshair).set()
+            }
+        default: break
+        }
         super.sendEvent(event)
         if event.type == .leftMouseDown || event.type == .rightMouseDown { clicked() }
     }
@@ -1105,20 +1194,28 @@ final class SiloPanels: SiloSurface {
         hint.ignoresMouseEvents = true
         backdrop.backgroundColor = .black
         backdrop.isOpaque = true
-        backdrop.contentView = SiloHostingView(rootView: SiloStage(silo: silo))
         backdrop.clicked = { [weak silo] in silo?.check() }
-        rail.contentView = SiloHostingView(rootView: SiloRail(content: content))
+        backdrop.lines = silo
+        backdrop.acceptsMouseMovedEvents = true
+        fill = { [backdrop, rail, weak silo] in
+            guard let silo else { return }
+            backdrop.contentView = SiloHostingView(rootView: SiloStage(silo: silo))
+            rail.contentView = SiloHostingView(rootView: SiloRail(content: content))
+        }
+    }
+    private var fill: (() -> Void)?
+
+    func furnish() {
+        fill?()
+        fill = nil
     }
 
     func open(on screen: NSScreen, visible: CGRect) {
-        backdrop.setFrame(screen.frame, display: true)
-        rail.setFrame(SiloLayout.rail(in: visible), display: true)
-        if let silo {
-            let primary = NSScreen.screens.first?.frame.height ?? screen.frame.height
-            hint.setFrame(screen.frame, display: false)
-            hint.contentView = NSHostingView(rootView: SplitDropView(
-                silo: silo, origin: CGPoint(x: screen.frame.minX, y: primary - screen.frame.maxY)))
-        }
+        backdrop.setFrame(screen.frame, display: false)
+        rail.setFrame(SiloLayout.rail(in: visible), display: false)
+        hint.setFrame(screen.frame, display: false)
+        let primary = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        corner = CGPoint(x: screen.frame.minX, y: primary - screen.frame.maxY)
         backdrop.orderFrontRegardless()
         rail.orderFrontRegardless()
         curtain?.close()
@@ -1127,7 +1224,13 @@ final class SiloPanels: SiloSurface {
 
     func cover(below window: UInt32) { backdrop.order(.below, relativeTo: Int(window)) }
     func coverEverything() { backdrop.orderFrontRegardless() }
+    private var corner = CGPoint.zero
+    func hideSwitcher() { rail.orderOut(nil) }
     func showDrop(_ shows: Bool) {
+        // Made for the first drag. Most visits to the stage have none.
+        if shows, let silo, !(hint.contentView is NSHostingView<SplitDropView>) {
+            hint.contentView = NSHostingView(rootView: SplitDropView(silo: silo, origin: corner))
+        }
         if !shows { hint.orderOut(nil) } else if !hint.isVisible { hint.orderFrontRegardless() }
     }
     func close() { curtain?.close(); curtain = nil; hint.close(); rail.close(); backdrop.close() }

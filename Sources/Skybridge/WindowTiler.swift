@@ -37,10 +37,11 @@ enum TileGrid {
 
     /// AX setters can return before the app has committed the final frame.
     /// Retry reads only, on the identical element. No sleep on immediate success.
-    static func verify(_ expected: CGRect, label: String,
+    /// `patience` is how long the first look may be behind the last one.
+    static func verify(_ expected: CGRect, label: String, patience: TimeInterval = 0.23,
                        pause: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:),
                        read: () -> CGRect?) throws {
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.23
+        let deadline = ProcessInfo.processInfo.systemUptime + patience
         var last: CGRect?
         for delay in [0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06] {
             if delay > 0 {
